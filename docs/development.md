@@ -99,7 +99,7 @@ autonote dev render-fixture --out <dir> [--fixtures <dir>] [--no-compare]
 autonote dev record --seconds <N> --out <dir> [--mic-uid <UID>] [--voice-processing] [--tap-layout tapOnly|withOutputClock] [--check-permission]
 autonote dev import <file> --out <dir> [--lang auto|ja|en] [--start <ISO8601>]
 autonote dev auto-record --vault <dir> --data <dir> [--countdown N] [--grace N] [--lang ja|en|auto]
-  stdin: yes|no|never <uid>, start <uid>, cancel, manual, pause, resume, bookmark [note], lang ja|en|auto, stop, quit
+  stdin: yes|no|never <uid>, start <uid>, cancel, manual, pause, resume, mute, unmute, bookmark [note], lang ja|en|auto, stop, quit
 autonote dev devices [--watch]
 autonote dev engines [--data <dir>]
 autonote dev transcribe <audio> --engine dictation|speech|whisper|whisper-live [--model <name> | --model-path <ggml.bin>] [--data <dir>] [--lang ja|en|auto] [--hints "w1,w2"] [--realtime] [--segmentation default|frequent|silence] [--max-seconds N] [--gpu on|off] [--text-out <path>]
