@@ -77,6 +77,7 @@ public struct RecordingReport: Codable, Equatable, Sendable {
         case .silenceWarning(let w): "silenceWarning(\(w.track.rawValue))"
         case .diskSpaceLow: "diskSpaceLow"
         case .sourceFailed(let track, _): "sourceFailed(\(track.rawValue))"
+        case .sourceNotPermitted(let track, let asked): "sourceNotPermitted(\(track.rawValue), \(asked ? "unanswered" : "denied"))"
         case .sourceRecovered(let track): "sourceRecovered(\(track.rawValue))"
         case .audioNotArriving(let track, _, _): "audioNotArriving(\(track.rawValue))"
         case .audioArrivingAgain(let track): "audioArrivingAgain(\(track.rawValue))"

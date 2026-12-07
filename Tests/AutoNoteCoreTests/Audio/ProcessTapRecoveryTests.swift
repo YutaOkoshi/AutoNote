@@ -333,8 +333,9 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         #expect(creations(hw) == destructions(hw))
     }
 
-    /// Zeros may be plain silence from an app that keeps its output open: rebuilding for them never ends the source.
-    @Test func zeroRebuildsNeverGiveUpAndTellTheOwnerOnceAfterAMinute() async throws {
+    /// Zeros may be plain silence from an app that keeps its output open (a meeting app from the moment it joins until
+    /// somebody speaks): one stretch gets three rebuilds, then the tap is left alone. It never ends the source.
+    @Test func aStretchOfZerosGetsThreeRebuildsThenTheTapIsLeftAloneAndTheOwnerIsToldOnceAfterAMinute() async throws {
         let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = true
         let src = zeroWatch(hw, host) { $0.maxRebuilds = 2; $0.maxConsecutiveFailures = 1 }
         let failure = FailureMessage(); let notArriving = Seconds()
@@ -349,10 +350,59 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         #expect(await soon { creations(hw) == 2 })
         #expect(notArriving.all.isEmpty)                         // 5 s is not a minute
         for _ in 0..<40 { host.advance(10); await settle(src, fed: true) }   // 400 s of zeros
-        #expect(creations(hw) >= 6)
+        #expect(creations(hw) == 4)                              // the start and three rebuilds (5, 10, 20 s apart): no more
+        #expect(src.health?.restarts == 3)
         #expect(failure.message == nil)
         #expect(notArriving.all.count == 1)
         #expect((notArriving.all.first ?? 0) >= 60)
+        await src.stop()
+        #expect(creations(hw) == destructions(hw))
+    }
+
+    /// The rebuilds a stretch of zeros has used come back with a non-zero sample.
+    @Test func afterSoundTheNextStretchOfZerosGetsItsRebuildsAgain() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = true
+        let level = Mutex<Float>(0)
+        let src = zeroWatch(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        let feeder = feedTap(hw, host: host) { level.withLock { $0 } }
+        await settle(src, fed: true)
+        defer { feeder.cancel() }
+        for _ in 0..<12 { host.advance(10); await settle(src, fed: true) }   // 120 s of zeros
+        #expect(await src.finishedRebuilds == 3)
+
+        level.withLock { $0 = 0.25 }                             // somebody speaks
+        #expect(await soon { (src.health?.nonZeroCallbacks ?? 0) > 0 })
+        await settle(src)
+        level.withLock { $0 = 0 }
+        let fired = await src.statistics().callbacks
+        #expect(await soon { (src.health?.callbacks ?? 0) >= fired + 2 })   // the non-zero ones are all drained
+        await settle(src)
+        host.advance(5.1)
+        #expect(await rebuilt(src, 4))                           // zeros again: rebuilt after 5 s as at first
+        await src.stop()
+    }
+
+    /// A new default output device is the usual moment for a tap to go deaf: zeros after it are rebuilt for even
+    /// when the stretch had used its rebuilds.
+    @Test func aChangeOfTheOutputDeviceGivesAStretchOfZerosItsRebuildsAgain() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = true; hw.outputRoute = "speakers"
+        let src = zeroWatch(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        let feeder = feedTap(hw, host: host) { 0 }
+        await settle(src, fed: true)
+        defer { feeder.cancel() }
+        for _ in 0..<12 { host.advance(10); await settle(src, fed: true) }   // 120 s of zeros
+        #expect(await src.finishedRebuilds == 3)
+        for _ in 0..<6 { host.advance(10); await settle(src, fed: true) }    // another minute: left alone
+        #expect(await src.finishedRebuilds == 3)
+
+        hw.outputRoute = "another-output"
+        await settle(src, fed: true)                             // the change is seen
+        host.advance(2.1)
+        #expect(await rebuilt(src, 4))                           // 2 s of zeros after the change
         await src.stop()
         #expect(creations(hw) == destructions(hw))
     }

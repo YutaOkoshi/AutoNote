@@ -21,6 +21,81 @@ private final class ChunkCollector: Sendable {
         await src.stop()
     }
 
+    // MARK: Permission (no tap without it)
+
+    private func source(_ hw: FakeTapHardware, _ permission: FakeSystemAudioPermission,
+                        startTimeout: Duration = .seconds(10)) -> ProcessTapSource {
+        ProcessTapSource(clock: .fake(), hardware: hw, permission: permission, startTimeout: startTimeout)
+    }
+
+    @Test func aDeniedPermissionCreatesNoTapAndSaysWhy() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.denied)
+        let src = source(hw, permission)
+        await #expect(throws: AudioSourceError.systemAudioPermission(.denied)) { try await src.start { _ in } }
+        #expect(hw.calls.isEmpty)                    // nothing was asked of the audio server
+        #expect(permission.requestCount == 0)        // a denial is not asked about again
+        // The source is idle again, not stuck in a start: the next try gets the same answer.
+        await #expect(throws: AudioSourceError.systemAudioPermission(.denied)) { try await src.start { _ in } }
+        await src.stop()
+        #expect(hw.calls.isEmpty)
+    }
+
+    @Test func anUndeterminedPermissionIsAskedForAndTheTapIsCreatedOnceGranted() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.notDetermined, answer: true)
+        let src = source(hw, permission)
+        try await src.start { _ in }
+        #expect(permission.requestCount == 1)
+        #expect(hw.calls == ["createTap", "tapFormat", "createAggregate", "createIOProc", "start"])
+        await src.stop()
+    }
+
+    @Test func anUndeterminedPermissionThatIsRefusedCreatesNoTap() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.notDetermined, answer: false)
+        let src = source(hw, permission)
+        await #expect(throws: AudioSourceError.systemAudioPermission(.denied)) { try await src.start { _ in } }
+        #expect(permission.requestCount == 1)
+        #expect(hw.calls.isEmpty)
+    }
+
+    /// The dialog is left unanswered: the start gives up after `startTimeout` without having touched the audio server.
+    @Test func anUnansweredPermissionDialogEndsTheStartWithoutATap() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.notDetermined, answer: nil)
+        let src = source(hw, permission, startTimeout: .milliseconds(50))
+        await #expect(throws: AudioSourceError.systemAudioPermission(.notDetermined)) { try await src.start { _ in } }
+        #expect(permission.requestCount == 1)
+        #expect(hw.calls.isEmpty)
+    }
+
+    /// The request comes back refused at once and nothing is on record (no dialog was shown, as a managed Mac may
+    /// do): that is not "asked and not answered", and not a denial either. The check has told nothing, so the tap is
+    /// created as before the check existed.
+    @Test func aRequestRefusedWithoutARecordGoesAhead() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.notDetermined, answer: false, recordsAnswer: false)
+        let src = source(hw, permission)
+        try await src.start { _ in }
+        #expect(permission.requestCount == 1 && permission.status() == .notDetermined)
+        #expect(hw.calls == ["createTap", "tapFormat", "createAggregate", "createIOProc", "start"])
+        await src.stop()
+    }
+
+    /// The system does not say (the check is unavailable): as before the check existed, the tap is created.
+    @Test func anUnknownPermissionGoesAhead() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.unknown)
+        let src = source(hw, permission)
+        try await src.start { _ in }
+        #expect(permission.requestCount == 0)
+        #expect(hw.calls.first == "createTap")
+        await src.stop()
+    }
+
+    @Test func tccPreflightResultsMapToStatuses() {
+        #expect(TCCSystemAudioPermission.status(preflight: 0) == .authorized)
+        #expect(TCCSystemAudioPermission.status(preflight: 1) == .denied)
+        #expect(TCCSystemAudioPermission.status(preflight: 2) == .notDetermined)
+        #expect(TCCSystemAudioPermission.status(preflight: 3) == .unknown)
+        #expect(TCCSystemAudioPermission.status(preflight: -1) == .unknown)
+    }
+
     @Test func tapOnlyAggregateHasNoOutputDevice() {
         let d = ProcessTapSource.aggregateDescription(tapUUID: "T", layout: .tapOnly, outputUID: nil)
         #expect(d[kAudioAggregateDeviceSubDeviceListKey] == nil && d[kAudioAggregateDeviceMainSubDeviceKey] == nil)

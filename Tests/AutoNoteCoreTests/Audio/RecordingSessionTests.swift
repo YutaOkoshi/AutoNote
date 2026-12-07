@@ -122,6 +122,24 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(received.first == .started(id) && received.last == .stopped(m, .manual))
     }
 
+    /// No permission for system audio: the recording goes on with the microphone, the track counts as failed, and
+    /// the event says the permission is the cause (denied, or asked and not answered).
+    @Test(arguments: [SystemAudioPermissionStatus.denied, .notDetermined])
+    func aMissingSystemAudioPermissionContinuesWithMicAndSaysSo(status: SystemAudioPermissionStatus) async throws {
+        let h = try await SessionHarness.make(system: FakeAudioSource(track: .system, startError: AudioSourceError.systemAudioPermission(status)))
+        let events = await h.session.events()
+        let id = try await h.session.start(.init(language: .ja))
+        #expect(try await h.manifests.load(id).silenceWarning == true)
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 2))
+        h.clock.advance(2)
+        let m = try await h.session.stop()
+        #expect(abs(try h.duration(m, .mic) - 2) < 0.05)
+        let received = await eventsUntilStopped(events)
+        #expect(received.contains(.sourceNotPermitted(.system, asked: status == .notDetermined)))
+        #expect(!received.contains { if case .sourceFailed = $0 { true } else { false } })
+        #expect(m.audioLoss?.contains { $0.track == .system && $0.sourceFailed } == true)
+    }
+
     @Test func bothFailThrowsAllSourcesFailed() async throws {
         let h = try await SessionHarness.make(
             mic: FakeAudioSource(track: .mic, startError: AudioSourceError.deviceNotFound(uid: "GONE:input")),

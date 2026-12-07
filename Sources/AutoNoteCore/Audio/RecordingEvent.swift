@@ -30,6 +30,10 @@ public enum RecordingEvent: Sendable, Equatable {
     case silenceWarning(SilenceWarning)
     case diskSpaceLow(availableBytes: Int64)
     case sourceFailed(Track, message: String)
+    /// The track is not recorded because the permission for it is missing; no source was started. `asked`: the
+    /// system dialog was put up at this start and not answered in time (otherwise the permission is denied).
+    /// The track counts as failed like after `sourceFailed`; only what the user is told differs.
+    case sourceNotPermitted(Track, asked: Bool)
     /// A track `sourceFailed` was sent for is being recorded again (the microphone was attached again, or the system
     /// tap that was given up on is heard). Not sent after a writer's failure: that track stays lost.
     case sourceRecovered(Track)
