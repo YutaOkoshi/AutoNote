@@ -569,13 +569,18 @@ public actor RecordingSession {
         }
     }
 
-    /// `.sourceFailed` plus the manifest's `silenceWarning` flag.
+    /// `.sourceFailed` (`.sourceNotPermitted` when the permission is what is missing) plus the manifest's
+    /// `silenceWarning` flag.
     private func reportFailure(_ track: Track, _ error: any Error) async {
         Self.log("\(track.rawValue) source", error)
         failedTracks.insert(track)
         toldNotArriving.remove(track)
         monitor?.wasToldAbout(track)   // one notice per cause: no silence warning on top of the failure
-        broadcaster.yield(.sourceFailed(track, message: String(describing: error)))
+        if case AudioSourceError.systemAudioPermission(let status) = error {
+            broadcaster.yield(.sourceNotPermitted(track, asked: status == .notDetermined))
+        } else {
+            broadcaster.yield(.sourceFailed(track, message: String(describing: error)))
+        }
         guard !silenceWarning else { return }
         silenceWarning = true
         do { try await persist { $0.silenceWarning = true } } catch { Self.log("silence flag save", error) }

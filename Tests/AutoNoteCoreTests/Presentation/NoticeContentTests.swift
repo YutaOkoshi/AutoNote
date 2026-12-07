@@ -158,6 +158,30 @@ import AutoNoteCore
     }
 
     // A job present before and gone now yields minutes / transcript-only by its row state; no row or other state yields nothing.
+    /// The permission is what is missing: the notice says so (not "check the disk"), keeps the way to the settings,
+    /// and goes away with the recording like any other failure of a track.
+    @Test func relayAMissingPermission() {
+        let denied = UserNotice.recordingLoss(.system, reason: .permissionDenied)
+        let unanswered = UserNotice.recordingLoss(.system, reason: .permissionUnanswered)
+        #expect(NoticeRelay.notices(for: .sourceNotPermitted(.system, asked: false)) == [denied])
+        #expect(NoticeRelay.notices(for: .sourceNotPermitted(.system, asked: true)) == [unanswered])
+        #expect(denied.id != unanswered.id && denied.id != UserNotice.recordingLoss(.system, reason: .sourceFailed).id)
+        for (notice, words) in [(denied, ["許可されていない", "システム設定"]), (unanswered, ["まだ答えていない", "ダイアログ"])] {
+            let content = NoticeContent.make(notice)
+            #expect(content.category == "recordingLoss" && content.buttons.map(\.title) == ["システム設定を開く"])
+            #expect(content.userInfo["track"] == "system")
+            #expect(NoticeContent.needsAttention(category: content.category))
+            for word in words + ["相手の声", "始め直して"] { #expect(content.body.contains(word)) }
+            #expect(!content.body.contains("ディスク"))
+        }
+        #expect(RecordingLossCopy.menuLine(.system, .permissionDenied) == RecordingLossCopy.menuLine(.system, .sourceFailed))
+        #expect(NoticeRelay.withdrawals(for: .sourceNotPermitted(.system, asked: false))
+                == NoticeRelay.withdrawals(for: .sourceFailed(.system, message: "x")))
+        let m = Manifest(id: Self.mid, title: nil, startedAt: Date(timeIntervalSince1970: 0), endedAt: nil, source: .live, device: nil, language: .ja, tracks: [], pauses: [], bookmarks: [], status: .recorded, silenceWarning: false, autonoteVersion: "test")
+        let stopped = NoticeRelay.withdrawals(for: .stopped(m, .manual))
+        #expect(stopped.contains(denied.id) && stopped.contains(unanswered.id))
+    }
+
     @Test func relayCompletedJobs() {
         let rows = [MeetingRow(id: "a", title: "定例", state: .minutesGenerated), MeetingRow(id: "b", state: .transcriptOnly), MeetingRow(id: "c", state: .failed)]
         let prev = QueueStatus(items: [Self.item("a"), Self.item("b"), Self.item("c"), Self.item("z")])

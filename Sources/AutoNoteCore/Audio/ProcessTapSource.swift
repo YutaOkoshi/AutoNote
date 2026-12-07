@@ -70,14 +70,16 @@ private final class IOCounters: Sendable {
 
 /// System audio (all processes except `excludeBundleIDs`) via a Core Audio process tap and a private aggregate device.
 ///
-/// Permission first: without it no tap is created (`start` throws `.systemAudioPermission`). A tap made without the
-/// permission delivers nothing, and while the dialog is unanswered its `AudioDeviceStart` waits ~90 s inside the
-/// audio server and its teardown for minutes (measured), which is time other apps' audio calls may spend waiting too.
-/// While undetermined, `start` asks and waits for the answer at most `startTimeout`; that wait touches no audio.
+/// Permission first: without it no tap is created (`start` throws `.systemAudioPermission`).
+/// - Undetermined: a tap's `AudioDeviceStart` waits ~90 s inside the audio server while the dialog is unanswered, and
+///   its teardown for minutes (measured, spike item 3). So `start` asks through TCC instead and waits for the answer
+///   at most `startTimeout`; that wait touches no audio.
+/// - Denied: the app is not to record system audio, so it asks the audio server for nothing and says so. (What a
+///   tap delivers under a denial was not settled in the spikes; nothing here depends on it.)
 ///
 /// Every hardware call runs on a dedicated serial queue so neither the actor's executor nor the main thread blocks.
-/// Both waits are bounded: `start` throws `.timedOut(call: "AudioDeviceStart")` after `startTimeout`, `stop` gives up
-/// after `stopTimeout`.
+/// The waits are bounded: `start` waits at most `startTimeout` for the permission's answer and then at most
+/// `startTimeout` for the bring-up (`.timedOut(call: "AudioDeviceStart")`); `stop` gives up after `stopTimeout`.
 ///
 /// Recovery: a tap can keep calling back with nothing but zeros, or stop calling back, while other apps play audio
 /// (seen on a real Mac: a whole meeting of exact zeros, and the app said nothing). Zeros alone prove nothing, though:
@@ -541,7 +543,7 @@ public actor ProcessTapSource: AudioSource {
                 nextZeroRebuildAt = after + zeroWait
             }
             Self.logger.notice("system tap rebuild #\(attempt, privacy: .public) restarted the tap (\(Int(up.format.mSampleRate.rounded()), privacy: .public) Hz \(Int(up.format.mChannelsPerFrame), privacy: .public) ch)")
-            if !stall, zeroRebuildsUsed >= policy.maxZeroRebuilds {
+            if !stall, zeroRebuildsUsed == policy.maxZeroRebuilds {
                 Self.logger.notice("system tap: \(self.zeroRebuildsUsed, privacy: .public) rebuild(s) for zeros used; if the zeros go on they are taken as silence, no more rebuilds until a non-zero sample arrives or the output device changes")
             }
         }

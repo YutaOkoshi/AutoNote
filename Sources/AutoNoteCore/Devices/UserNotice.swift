@@ -53,6 +53,10 @@ public enum RecordingLossReason: String, Equatable, Sendable {
     /// The same, on a track that has not delivered one non-zero sample in this recording: the permission to record
     /// it may be what is missing, so this one keeps the way to the settings.
     case nothingArrived
+    /// The permission to record the track is denied, so no source was started (`RecordingEvent.sourceNotPermitted`).
+    case permissionDenied
+    /// The same while the system dialog about the permission has not been answered.
+    case permissionUnanswered
 }
 
 public enum UserNoticeAction: Equatable, Sendable {

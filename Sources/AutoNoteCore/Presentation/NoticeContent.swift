@@ -18,7 +18,10 @@ public enum RecordingLossCopy {
     /// The short line for the menu bar's menu while the notice is up.
     public static func menuLine(_ track: Track, _ reason: RecordingLossReason) -> String {
         let name = AudioLossPresentation.trackName(track)
-        return reason == .sourceFailed ? "⚠ \(name)を録音できていません" : "⚠ \(name)が録音に入っていません"
+        switch reason {
+        case .sourceFailed, .permissionDenied, .permissionUnanswered: return "⚠ \(name)を録音できていません"
+        case .notArriving, .nothingArrived: return "⚠ \(name)が録音に入っていません"
+        }
     }
 
     public static func body(_ track: Track, _ reason: RecordingLossReason) -> String {
@@ -43,6 +46,12 @@ public enum RecordingLossCopy {
             let voice = track == .mic ? "自分の声" : "相手の声"
             let check = track == .mic ? "マイクの許可と機材、ディスクの空き" : "システム音声の録音許可とディスクの空き"
             return "\(name)を録音できていません。この先の\(voice)は録音に入りません。\(check)を確認し、録音を止めて始め直してください"
+        case .permissionDenied:
+            let voice = track == .mic ? "自分の声" : "相手の声"
+            return "\(name)の録音が許可されていないので、この録音に\(voice)は入りません。\(voice)も録るには、システム設定で AutoNote を許可してから、録音を止めて始め直してください"
+        case .permissionUnanswered:
+            let voice = track == .mic ? "自分の声" : "相手の声"
+            return "\(name)の録音を許可するかの確認にまだ答えていないので、この録音に\(voice)は入りません。\(voice)も録るには、確認のダイアログで「許可」を押してから、録音を止めて始め直してください"
         }
     }
 }
@@ -121,6 +130,10 @@ public struct NoticeContent: Equatable, Sendable {
             return c("automationFailed", "Automation 失敗: \(name)", [("open", "開く")], meeting(m).merging(["name": name]) { $1 })
         case .recordingLoss(let t, .sourceFailed):
             return c("recordingLoss", RecordingLossCopy.body(t, .sourceFailed), [("openPrivacy", "システム設定を開く")], ["track": t.rawValue])
+        case .recordingLoss(let t, .permissionDenied):
+            return c("recordingLoss", RecordingLossCopy.body(t, .permissionDenied), [("openPrivacy", "システム設定を開く")], ["track": t.rawValue])
+        case .recordingLoss(let t, .permissionUnanswered):
+            return c("recordingLoss", RecordingLossCopy.body(t, .permissionUnanswered), [("openPrivacy", "システム設定を開く")], ["track": t.rawValue])
         case .recordingLoss(let t, .notArriving):
             // Its own category: the permission is not in doubt here, so no button to the settings.
             return c("recordingNotArriving", RecordingLossCopy.body(t, .notArriving), [], ["track": t.rawValue])

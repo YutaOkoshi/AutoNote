@@ -8,6 +8,8 @@ public enum NoticeRelay {
         case .silenceWarning(let w): [.silence(w.track)]
         case .diskSpaceLow(let bytes): [.diskLow(availableBytes: bytes)]
         case .sourceFailed(let track, _): [.recordingLoss(track, reason: .sourceFailed)]
+        case .sourceNotPermitted(let track, let asked):
+            [.recordingLoss(track, reason: asked ? .permissionUnanswered : .permissionDenied)]
         case .audioNotArriving(let track, _, let heardBefore):
             [.recordingLoss(track, reason: heardBefore ? .notArriving : .nothingArrived)]
         default: []
@@ -21,12 +23,17 @@ public enum NoticeRelay {
         switch e {
         case .audioNotArriving(.system, _, _): [UserNotice.silence(.system).id]
         case .audioArrivingAgain(let track): notArriving(track)
-        case .sourceFailed(let track, _): notArriving(track) + [UserNotice.silence(track).id]
+        case .sourceFailed(let track, _), .sourceNotPermitted(let track, _): notArriving(track) + [UserNotice.silence(track).id]
         case .sourceRecovered(let track): [UserNotice.recordingLoss(track, reason: .sourceFailed).id]
-        case .stopped:
-            [Track.mic, .system].flatMap { notArriving($0) + [UserNotice.recordingLoss($0, reason: .sourceFailed).id] }
+        case .stopped: [Track.mic, .system].flatMap { notArriving($0) + failure($0) }
         default: []
         }
+    }
+
+    /// The notices that say the track is not recorded at all, whatever the cause. (A track without the permission
+    /// has no source that could recover, so `sourceRecovered` takes back the failure alone.)
+    private static func failure(_ track: Track) -> [String] {
+        [RecordingLossReason.sourceFailed, .permissionDenied, .permissionUnanswered].map { UserNotice.recordingLoss(track, reason: $0).id }
     }
 
     private static func notArriving(_ track: Track) -> [String] {

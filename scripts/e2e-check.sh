@@ -845,7 +845,8 @@ check_dev_record() {
     grep -q '"mic_permission":"authorized"' "${LAST_LOG}" || { skip "マイク許可がない（責任プロセス: ターミナル）"; return; }
     local out="${WORK}/rec" code
     run_timeout 40 "${AUTONOTE_CLI}" dev record --seconds 5 --out "${out}"; code=$?
-    # start gives up after 10 s and stop after 5 s per source, so 40 s means a hang (regression), never a pending dialog.
+    # start gives up after 10 s (the permission's answer; once granted, another 10 s for the device) and stop after 5 s
+    # per source, so 40 s means a hang (regression), never a pending dialog.
     [[ ${code} -eq 124 ]] && { fail "hang: 40 秒で終わらない（start/stop のタイムアウトが効いていない）"; return; }
     [[ ${code} -eq 0 ]] || { fail "exit ${code}（期待 0）"; return; }
     local json; json="$(grep '^{' "${LAST_LOG}" | tail -n 1)"
@@ -861,10 +862,19 @@ check_dev_record() {
         grep -q '16000 Hz' <<<"${info}" && grep -q '1 ch' <<<"${info}" && grep -qE 'Int16|I16' <<<"${info}" \
             || { LAST_LOG=""; fail "${wav##*/} が 16 kHz / 1 ch / 16 bit でない"; return; }
     done
-    # System source failed (e.g. permission dialog pending: start gives up after its 10 s timeout and the mic records
-    # alone, so the 5 s length cannot hold). The WAV formats above are still verified; the length check needs the permission.
+    # System source not started (no permission) or failed: the mic records alone, so the 5 s length cannot hold. The
+    # WAV formats above are still verified; the length check needs system audio.
+    # 0.8.3 以降: 許可が無いとタップを作らない（sourceNotPermitted）。拒否と未回答で案内が違う。
+    if grep -q 'sourceNotPermitted(system, denied)' <<<"${json}"; then
+        skip "システム音声の録音が拒否されている（責任プロセス: ターミナル。マイクのみ録音、WAV 形式は確認済み）。システム設定 → プライバシーとセキュリティ → 画面収録とシステムオーディオ録音 で、このターミナルを許可してください"
+        return
+    fi
+    if grep -q 'sourceNotPermitted(system, unanswered)' <<<"${json}"; then
+        skip "システム音声の許可ダイアログに 10 秒以内の応答が無い（マイクのみ録音、WAV 形式は確認済み）。ダイアログで許可してから回し直してください"
+        return
+    fi
     if grep -q 'sourceFailed(system)' <<<"${json}"; then
-        skip "システム音声の開始に失敗（許可が未応答なら 10 秒で timeout してマイクのみ録音: mic=$(printf '%s' "${json}" | plutil -extract tracks.0.seconds raw -o - - 2>/dev/null)s、WAV 形式は確認済み）。Terminal.app から scripts/e2e-check.sh を実行するか、許可ダイアログに応答してください"
+        skip "システム音声の開始に失敗（マイクのみ録音: mic=$(printf '%s' "${json}" | plutil -extract tracks.0.seconds raw -o - - 2>/dev/null)s、WAV 形式は確認済み）。理由は log show の ProcessTapSource カテゴリに出る"
         return
     fi
     local i seconds

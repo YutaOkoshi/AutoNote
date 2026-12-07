@@ -47,7 +47,10 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
         return Self.status(preflight: calls.preflight(Self.service as CFString, nil))
     }
 
-    /// TCC's preflight result: 0 granted, 1 denied, 2 not asked yet. Anything else is not known to this code.
+    /// TCC's preflight result: 0 granted, 1 denied, 2 not asked yet; anything else is not known to this code.
+    /// The call is undocumented. Seen on macOS 27.2 from a process whose responsible app had been granted system
+    /// audio and never asked about the camera: 0 for `kTCCServiceAudioCapture`, 2 for `kTCCServiceCamera`, 1 for a
+    /// service name that does not exist. A denial of system audio itself was not put to the test.
     static func status(preflight result: Int32) -> SystemAudioPermissionStatus {
         switch result {
         case 0: .authorized
