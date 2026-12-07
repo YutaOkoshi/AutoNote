@@ -5,6 +5,8 @@ public enum UserAction: Equatable, Sendable {
     case start, stop, pause, resume, bookmark(String?), cancelCountdown, setLanguage(Language), regenerate(MeetingID)
     case delete(MeetingID), rerunAutomation(name: String, meetingID: MeetingID), importAudio(URL, startedAt: Date?)
     case openLatestMinutes, open(MeetingID), notice(UserNoticeAction), toggleRecording, togglePause
+    /// The microphone only; system audio is recorded as usual. The toggle does nothing outside a recording.
+    case setMicrophoneMuted(Bool), toggleMicrophoneMute
     case redetectClaude, redetectClaudeAndRerun(MeetingID), retryModelDownload, installGuide
     case merge([MeetingID])
     /// A change to the questions to ask (the draft or a meeting's).
@@ -290,6 +292,12 @@ public enum UserAction: Equatable, Sendable {
             case .paused: try await r.resume(origin: origin)
             case .idle, .countdown, .grace: break
             }
+        case .setMicrophoneMuted(let muted): try await r.setMicrophoneMuted(muted, origin: origin)
+        case .toggleMicrophoneMute:
+            switch recorder.state {
+            case .recording, .paused, .grace: try await r.setMicrophoneMuted(!recorder.micMuted, origin: origin)
+            case .idle, .countdown: break
+            }
         case .redetectClaude:
             readiness.claude = await ports.readiness.redetectClaude()
         case .redetectClaudeAndRerun(let id):
@@ -423,7 +431,8 @@ public enum UserAction: Equatable, Sendable {
         }
         updateLiveSummaryAge(meetingID)
         let levels = await ports.recorder.levels()
-        inputLevel = levelTracker.observe(levels, recording: recorder.state == .recording)
+        // A muted microphone is quiet on purpose: 「音を拾えていません」 is not said then.
+        inputLevel = levelTracker.observe(levels, recording: recorder.state == .recording && !recorder.micMuted)
         if let t = await ports.recorder.elapsed() {
             elapsedSeconds = max(0, Int(t.seconds))
         } else {

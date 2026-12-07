@@ -9,6 +9,7 @@ import AutoNoteTestSupport
     private let start = MenuItem.startRecording(shortcut: KeyCombo(parsing: "ctrl+option+r"))
     private let stop = MenuItem.stop(shortcut: KeyCombo(parsing: "ctrl+option+r"))
     private let pause = MenuItem.pause(shortcut: KeyCombo(parsing: "ctrl+option+p"))
+    private let mute = MenuItem.muteMicrophone(shortcut: KeyCombo(parsing: "ctrl+option+m"))
     private let folderMissing = Readiness(outputFolder: .init(path: "/Volumes/Vault", available: false), model: .installed("base"),
                                           claude: .init(path: "/usr/local/bin/claude", found: true))
 
@@ -67,7 +68,7 @@ import AutoNoteTestSupport
         // elapsed 754 s (from RecorderPort.elapsed(), X25) → "12:34"; 3754 → "1:02:34"
         let p = make(state: .recording, startedAt: now - 754, elapsedSeconds: 754)
         #expect(p.symbol == "record.circle" && p.title == "12:34")
-        #expect(p.items.prefix(4) == [stop, pause, .bookmark, .language(current: .ja)])
+        #expect(p.items.prefix(5) == [stop, pause, mute, .bookmark, .language(current: .ja)])
         #expect(!p.items.contains(start) && !p.items.contains(.cancelCountdown))
         #expect(make(state: .recording, startedAt: now - 3754, elapsedSeconds: 3754).title == "1:02:34")
         // Still starting (no meeting yet): "開始中…" and no timer.
@@ -80,7 +81,7 @@ import AutoNoteTestSupport
         let p = make(state: .paused, startedAt: now - 100, elapsedSeconds: 65)
         #expect(p.symbol == "pause.circle" && p.title == "1:05")
         #expect(p.items.contains(.resume) && !p.items.contains(pause) && p.items.first == .status("一時停止中"))
-        #expect(p.items.prefix(4) == [.status("一時停止中"), stop, .resume, .bookmark])
+        #expect(p.items.prefix(5) == [.status("一時停止中"), stop, .resume, mute, .bookmark])
     }
 
     @Test func graceHasNoCancel() {   // 要件書 §5.9・§15.1

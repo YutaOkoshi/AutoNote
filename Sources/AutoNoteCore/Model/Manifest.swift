@@ -20,6 +20,10 @@ public struct Manifest: Codable, Equatable, Hashable, Sendable {
     public var language: Language
     public var tracks: [TrackFile]
     public var pauses: [PauseInterval]
+    /// The stretches in which the person had muted the microphone in AutoNote (`RecordingSession.setMicrophoneMuted`):
+    /// the microphone track is silent there on purpose, system audio is recorded as usual. An open one runs to the
+    /// end of the recording. nil when the microphone was never muted (and on recordings made before this field).
+    public var micMutes: [PauseInterval]?
     public var bookmarks: [Bookmark]
     public var status: MeetingStatus
     public var silenceWarning: Bool
@@ -47,7 +51,7 @@ public struct Manifest: Codable, Equatable, Hashable, Sendable {
                 bookmarks: [Bookmark], status: MeetingStatus, silenceWarning: Bool, autonoteVersion: String,
                 notePath: String? = nil, noteTitle: String? = nil,
                 mergedFrom: [MeetingID]? = nil, mergedInto: MeetingID? = nil, audioHealth: [TrackHealth]? = nil,
-                audioLoss: [TrackLoss]? = nil) {
+                audioLoss: [TrackLoss]? = nil, micMutes: [PauseInterval]? = nil) {
         self.id = id; self.title = title; self.startedAt = startedAt; self.endedAt = endedAt
         self.source = source; self.device = device; self.language = language
         self.tracks = tracks; self.pauses = pauses; self.bookmarks = bookmarks
@@ -55,6 +59,7 @@ public struct Manifest: Codable, Equatable, Hashable, Sendable {
         self.notePath = notePath; self.noteTitle = noteTitle
         self.mergedFrom = mergedFrom; self.mergedInto = mergedInto
         self.audioHealth = audioHealth; self.audioLoss = audioLoss
+        self.micMutes = micMutes
     }
 
     /// `endedAt - startedAt` in seconds; nil while still recording.

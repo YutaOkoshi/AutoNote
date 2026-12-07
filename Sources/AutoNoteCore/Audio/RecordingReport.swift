@@ -83,6 +83,8 @@ public struct RecordingReport: Codable, Equatable, Sendable {
         case .audioArrivingAgain(let track): "audioArrivingAgain(\(track.rawValue))"
         case .microphoneDetached: "microphoneDetached"
         case .microphoneAttached: "microphoneAttached"
+        case .microphoneMuted: "microphoneMuted"
+        case .microphoneUnmuted: "microphoneUnmuted"
         case .stopped: "stopped"
         }
     }

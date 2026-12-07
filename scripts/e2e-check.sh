@@ -634,6 +634,52 @@ check_live_summary_default_off() {
     pass "idle、app.log の live summary: off が ${offs_before} → ${offs_after} 件、live-summary.json なし"
 }
 
+# 18.1: 録音中に autonote mute / unmute でマイクだけをミュートできる。録音は止まらず（state は recording のまま）、
+# status --json の mic_muted が切り替わり、止めた後の manifest の mic_mutes に区間が残る（開いたままの区間は停止で閉じる）。
+# 録音していないときの mute は失敗する。マイク許可が無い環境では start が失敗するので skip
+check_mic_mute() {
+    CURRENT="18.1 録音中の autonote mute / unmute（マイクだけをミュート）"
+    app_or_skip || return
+    cli_or_skip || return
+    mic_or_skip || return
+    local out="${WORK}/status-18.1.json"
+    # <キー>: status --json からその値を読む（読めなければ空）
+    st() {
+        AUTONOTE_DATA_DIR="${DATA}" run_timeout 5 sh -c '"$1" status --json >"$2"' _ "${AUTONOTE_CLI}" "${out}"
+        plutil -extract "status.recorder.$1" raw -o - - <"${out}" 2>/dev/null
+    }
+    if AUTONOTE_DATA_DIR="${DATA}" run_timeout 10 "${AUTONOTE_CLI}" mute; then fail "録音していないのに mute が成功した"; return; fi
+    if ! AUTONOTE_DATA_DIR="${DATA}" run_timeout 10 "${AUTONOTE_CLI}" start; then skip "autonote start が失敗（マイク許可が無い環境か）"; return; fi
+    sleep 2
+    local id muted_before muted muted_after state problem=""
+    id="$(st meeting_id)"; muted_before="$(st mic_muted)"
+    AUTONOTE_DATA_DIR="${DATA}" run_timeout 10 "${AUTONOTE_CLI}" mute || problem="mute が失敗"
+    sleep 1
+    muted="$(st mic_muted)"; state="$(st state)"
+    AUTONOTE_DATA_DIR="${DATA}" run_timeout 10 "${AUTONOTE_CLI}" unmute || problem="${problem:-unmute が失敗}"
+    sleep 1
+    muted_after="$(st mic_muted)"
+    AUTONOTE_DATA_DIR="${DATA}" run_timeout 10 "${AUTONOTE_CLI}" mute || problem="${problem:-2 回目の mute が失敗}"
+    sleep 1
+    AUTONOTE_DATA_DIR="${DATA}" run_timeout 20 "${AUTONOTE_CLI}" stop || { fail "autonote stop が失敗"; return; }
+    [[ -z "${problem}" ]] || { fail "${problem}"; return; }
+    [[ "${muted_before}" == "false" && "${muted}" == "true" && "${muted_after}" == "false" ]] \
+        || { LAST_LOG="${out}"; fail "status の mic_muted が ${muted_before} → ${muted} → ${muted_after}（期待 false → true → false）"; return; }
+    [[ "${state}" == "recording" ]] || { LAST_LOG="${out}"; fail "ミュート中の recorder.state が「${state}」（期待 recording）"; return; }
+    local manifest="${DATA}/recordings/${id}/manifest.json" i
+    for i in $(seq 1 20); do [[ "$(st state)" == "idle" ]] && break; sleep 0.5; done
+    [[ -n "${id}" && -f "${manifest}" ]] || { LAST_LOG="${out}"; fail "manifest が無い: ${manifest}"; return; }
+    local s0 e0 s1 e1 extra
+    s0="$(plutil -extract mic_mutes.0.start raw -o - "${manifest}" 2>/dev/null)"; e0="$(plutil -extract mic_mutes.0.end raw -o - "${manifest}" 2>/dev/null)"
+    s1="$(plutil -extract mic_mutes.1.start raw -o - "${manifest}" 2>/dev/null)"; e1="$(plutil -extract mic_mutes.1.end raw -o - "${manifest}" 2>/dev/null)"
+    extra="$(plutil -extract mic_mutes.2.start raw -o - "${manifest}" 2>/dev/null)"
+    [[ -n "${s0}" && -n "${e0}" && -n "${s1}" && -n "${e1}" && -z "${extra}" ]] \
+        || { LAST_LOG="${manifest}"; fail "manifest の mic_mutes が 2 区間（どちらも閉じている）でない: ${s0}–${e0}, ${s1}–${e1}, 3 つ目「${extra}」"; return; }
+    [[ "$(plutil -extract pauses raw -o - "${manifest}" 2>/dev/null)" == "0" ]] \
+        || { LAST_LOG="${manifest}"; fail "ミュートが一時停止（pauses）として記録された"; return; }
+    pass "mic_muted false → true → false、録音は続行、manifest の mic_mutes に ${s0}–${e0} と ${s1}–${e1}"
+}
+
 # 14.1 の補助: 無音の 16 kHz mono 16bit WAV（<秒> 秒）を書く
 e2e_le32() { local v=$1; printf '\\x%02x\\x%02x\\x%02x\\x%02x' $((v & 255)) $(((v >> 8) & 255)) $(((v >> 16) & 255)) $(((v >> 24) & 255)); }
 e2e_silent_wav() {
@@ -1448,6 +1494,7 @@ CHECKS=(
     check_automation_run
     check_recording_main_thread
     check_live_summary_default_off
+    check_mic_mute
     check_merge_recordings
     check_automation_log_and_socket
     check_cer

@@ -12,6 +12,8 @@ public actor FakeRecordingControl: RecordingControl {
     public private(set) var resumeCount = 0
     public private(set) var bookmarks: [String?] = []
     public private(set) var languages: [Language] = []
+    public private(set) var muteCalls: [Bool] = []
+    private var muteFails = false
     public private(set) var detachCount = 0
     public private(set) var attachCalls: [String?] = []
 
@@ -78,6 +80,15 @@ public actor FakeRecordingControl: RecordingControl {
     }
 
     public func setLanguage(_ language: Language) async { languages.append(language) }
+
+    /// Every later `setMicrophoneMuted` throws `RecordingError.notRecording`.
+    public func failMute() { muteFails = true }
+
+    public func setMicrophoneMuted(_ muted: Bool) async throws {
+        muteCalls.append(muted)
+        if muteFails { throw RecordingError.notRecording }
+    }
+
     public func detachMicrophone() async {
         detachCount += 1
         await pass(.detach)

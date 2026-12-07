@@ -80,6 +80,10 @@ struct StatusHeader: View {
                     if model.inputLevel?.quiet == true {
                         Text("音を拾えていません").foregroundStyle(.orange)
                     }
+                    if r.micMuted {
+                        Label(MenuBarPresentation.micMutedLine, systemImage: MenuBarPresentation.micMutedSymbol)
+                            .foregroundStyle(.orange)
+                    }
                     if let micName {
                         Text(micName).foregroundStyle(.secondary).lineLimit(1)
                     }

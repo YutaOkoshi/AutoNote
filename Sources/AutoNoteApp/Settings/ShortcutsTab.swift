@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import AutoNoteCore
 import SwiftUI
 
-/// ショートカット: the three global shortcuts. Recorded combos are written as `combo.description` to
+/// ショートカット: the global shortcuts. Recorded combos are written as `combo.description` to
 /// `Settings.shortcuts`; the save re-registers them (`settingsSaved` → `HotKeyCenter.apply`) and a combo another app
 /// holds is reported next to its field.
 struct ShortcutsTab: View {
@@ -24,6 +24,7 @@ struct ShortcutsTab: View {
         case .bookmark: "ブックマーク"
         case .toggleRecording: "録音開始・停止"
         case .togglePause: "一時停止・再開"
+        case .toggleMicMute: "マイクのミュート・解除"
         }
     }
 

@@ -12,6 +12,8 @@ public protocol RecordingControl: Sendable {
     func resume() async
     func bookmark(note: String?) async throws -> Bookmark
     func setLanguage(_ language: Language) async
+    /// Drops (or records again) the microphone's audio; system audio is not touched. Throws when nothing is recording.
+    func setMicrophoneMuted(_ muted: Bool) async throws
     func detachMicrophone() async
     func attachMicrophone(uid: String?) async throws
     /// Stops the recorder made on its own (disk full and the like), not the ones asked for with `stop(reason:)`,
@@ -66,6 +68,10 @@ public actor RecordingSessionControl: RecordingControl {
 
     public func setLanguage(_ language: Language) async {
         do { try await session.setLanguage(language) } catch { Self.log("setLanguage", error) }
+    }
+
+    public func setMicrophoneMuted(_ muted: Bool) async throws {
+        try await session.setMicrophoneMuted(muted)
     }
 
     public func detachMicrophone() async {

@@ -115,7 +115,7 @@ struct TranscriptLineView: View {
             }
         case .marker(let u):
             HStack(spacing: 6) {
-                if u.text != LiveFeed.pauseMarkerText {
+                if u.text.hasPrefix("── ブックマーク") {
                     Image(systemName: "bookmark.fill").foregroundStyle(.orange)
                 }
                 Text(u.text)

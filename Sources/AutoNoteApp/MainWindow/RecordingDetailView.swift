@@ -1,7 +1,7 @@
 import AutoNoteCore
 import SwiftUI
 
-/// While recording: stop, pause / resume, bookmark, the language, then the transcript (left) and the live summary
+/// While recording: stop, pause / resume, mute / unmute the microphone, bookmark, the language, then the transcript (left) and the live summary
 /// (right). With summaries on, the summary pane shows from the start; too narrow for two columns, it sits above
 /// the transcript. With summaries off, only the questions show, small, above the transcript.
 struct RecordingDetailView: View {
@@ -19,6 +19,14 @@ struct RecordingDetailView: View {
                 } else {
                     Button("一時停止", systemImage: "pause.fill") { run(.pause) }
                         .disabled(r.state != .recording)
+                }
+                if r.micMuted {
+                    Button("ミュート解除", systemImage: "mic.slash.fill") { run(.setMicrophoneMuted(false)) }
+                        .tint(.orange)
+                        .help("マイクのミュートを解除します")
+                } else {
+                    Button("マイクをミュート", systemImage: "mic") { run(.setMicrophoneMuted(true)) }
+                        .help("自分の声だけを録音から外します。相手の音声は録音を続けます")
                 }
                 Button("ブックマーク", systemImage: "bookmark") { run(.bookmark(nil)) }
                 Spacer()

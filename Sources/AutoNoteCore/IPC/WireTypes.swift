@@ -20,19 +20,22 @@ public struct RecorderStatusDTO: Codable, Equatable, Sendable {
     public var device: String?
     public var secondsRemaining: Int?
     public var language: Language?
+    /// Whether the microphone is muted in AutoNote; only while `recording`, `paused` or `grace`.
+    public var micMuted: Bool?
 
     public init(state: String = "idle", meetingID: String? = nil, elapsedSeconds: Int? = nil, device: String? = nil,
-                secondsRemaining: Int? = nil, language: Language? = nil) {
+                secondsRemaining: Int? = nil, language: Language? = nil, micMuted: Bool? = nil) {
         self.state = state
         self.meetingID = meetingID
         self.elapsedSeconds = elapsedSeconds
         self.device = device
         self.secondsRemaining = secondsRemaining
         self.language = language
+        self.micMuted = micMuted
     }
 
     private enum CodingKeys: String, CodingKey {
-        case state, elapsedSeconds, device, secondsRemaining, language
+        case state, elapsedSeconds, device, secondsRemaining, language, micMuted
         case meetingID = "meetingId"
     }
 }

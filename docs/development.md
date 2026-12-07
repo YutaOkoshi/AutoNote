@@ -99,7 +99,7 @@ autonote dev render-fixture --out <dir> [--fixtures <dir>] [--no-compare]
 autonote dev record --seconds <N> --out <dir> [--mic-uid <UID>] [--voice-processing] [--tap-layout tapOnly|withOutputClock] [--check-permission]
 autonote dev import <file> --out <dir> [--lang auto|ja|en] [--start <ISO8601>]
 autonote dev auto-record --vault <dir> --data <dir> [--countdown N] [--grace N] [--lang ja|en|auto]
-  stdin: yes|no|never <uid>, start <uid>, cancel, manual, pause, resume, bookmark [note], lang ja|en|auto, stop, quit
+  stdin: yes|no|never <uid>, start <uid>, cancel, manual, pause, resume, mute, unmute, bookmark [note], lang ja|en|auto, stop, quit
 autonote dev devices [--watch]
 autonote dev engines [--data <dir>]
 autonote dev transcribe <audio> --engine dictation|speech|whisper|whisper-live [--model <name> | --model-path <ggml.bin>] [--data <dir>] [--lang ja|en|auto] [--hints "w1,w2"] [--realtime] [--segmentation default|frequent|silence] [--max-seconds N] [--gpu on|off] [--text-out <path>]
@@ -215,6 +215,6 @@ autonote dev translate <transcript.json> [--target auto|ja|en] [--model <gguf>] 
 
 - 初回の許可ダイアログ（マイク、システム音声録音、通知）に応える。画面ロック中は出ない
 - 実機で録音して、文字起こしと議事録が Vault にできる
-- ホットキー（⌃⌥B / ⌃⌥R / ⌃⌥P）を実際のキー操作で押して動く
+- ホットキー（⌃⌥B / ⌃⌥R / ⌃⌥P / ⌃⌥M）を実際のキー操作で押して動く
 - 「この会議を削除」「録音を破棄」などの破壊的なボタンの確認ダイアログ
 - ログイン時起動のオン・オフ（システム設定 › 一般 › ログイン項目に出る）と、ログアウト→ログイン後の自動起動

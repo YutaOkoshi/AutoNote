@@ -85,7 +85,7 @@ public struct MeetingDocument: Sendable {
         }
         sections.append("## ブックマーク\n" + list(bookmarks))
 
-        let body = TranscriptMarkdown.render(utterances, pauses: manifest.pauses)
+        let body = TranscriptMarkdown.render(utterances, pauses: manifest.pauses, micMutes: manifest.micMutes ?? [])
         let note = body.isEmpty ? sections.joined(separator: "\n\n") + "\n\n## 文字起こし\n"
             : sections.joined(separator: "\n\n") + "\n\n## 文字起こし\n\n" + body
         guard let translated = translationSection(flat: flat, link: link, withLink: withLink, cell: cell, list: list) else {

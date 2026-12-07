@@ -4,6 +4,8 @@ import Foundation
 /// (confirmed utterances only, before replacement) up to date.
 public actor LiveFeed {
     public static let pauseMarkerText = "── 一時停止 ──"
+    public static let micMutedMarkerText = "── マイクをミュート ──"
+    public static let micUnmutedMarkerText = "── マイクのミュートを解除 ──"
 
     public static func bookmarkMarkerText(_ note: String?) -> String {
         guard let note, !note.isEmpty else { return "── ブックマーク ──" }
@@ -13,7 +15,8 @@ public actor LiveFeed {
     /// Markers are `.unknown`, final, and carry one of the marker texts.
     public static func isMarker(_ u: Utterance) -> Bool {
         guard u.speaker == .unknown, u.isFinal else { return false }
-        return u.text == pauseMarkerText || u.text == "── ブックマーク ──"
+        return u.text == pauseMarkerText || u.text == micMutedMarkerText || u.text == micUnmutedMarkerText
+            || u.text == "── ブックマーク ──"
             || (u.text.hasPrefix("── ブックマーク: ") && u.text.hasSuffix(" ──"))
     }
 
@@ -101,6 +104,11 @@ public actor LiveFeed {
 
     /// Nothing is shown on resume; the pause interval itself is kept in the manifest.
     public func resume(at time: TimelineTime) {}
+
+    /// Unlike a pause, the other side keeps talking through a mute, so both ends are shown.
+    public func microphoneMuted(_ muted: Bool, at time: TimelineTime) {
+        addMarker(muted ? Self.micMutedMarkerText : Self.micUnmutedMarkerText, at: time)
+    }
 
     public func bookmark(_ b: Bookmark) {
         addMarker(Self.bookmarkMarkerText(b.note), at: b.at)
