@@ -28,8 +28,8 @@ public enum AudioLossRule {
     }
 
     /// Seconds of the track that should have held audio and did not.
-    /// - microphone: seconds without callbacks, outside the recording's pauses and not after the microphone was
-    ///   detached for good. An open input always calls back, so none means the input was gone. All-zero seconds do
+    /// - microphone: seconds without callbacks, outside the recording's pauses, outside the stretches in which the
+    ///   microphone was muted in AutoNote, and not after the microphone was detached for good. An open input always calls back, so none means the input was gone. All-zero seconds do
     ///   not count: a headset's mute button delivers exact zeros (they stay on record as `zero_seconds`).
     /// - system audio: seconds in which another process was playing audio and nothing but zeros (or no callback)
     ///   arrived. With nobody playing, an idle tap delivers zeros or no callbacks at all, and that is not a loss.

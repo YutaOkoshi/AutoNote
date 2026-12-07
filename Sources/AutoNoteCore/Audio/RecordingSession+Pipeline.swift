@@ -26,7 +26,8 @@ extension RecordingSession {
         var chunk = incoming
         chunk.track = track
         if case .paused = state { return }   // paused audio is dropped and must not reach the silence monitor either
-        if track == .mic, microphoneMuted { return }   // so is the microphone's while it is muted; system audio goes on
+        // So is the microphone's that starts inside a muted stretch; system audio goes on.
+        if track == .mic, micMutes.contains(where: { $0.start <= chunk.start && ($0.end.map { chunk.start < $0 } ?? true) }) { return }
         monitor?.observe(track, chunk: chunk)
         guard writers.accepts(track) else { return }
         let changes: [SegmentChange]

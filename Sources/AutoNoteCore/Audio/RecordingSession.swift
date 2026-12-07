@@ -39,7 +39,11 @@ public actor RecordingSession {
     public private(set) var state: SessionState = .idle
     /// The person muted the microphone for this meeting (`setMicrophoneMuted`): its chunks are dropped where paused
     /// audio is dropped, the source itself keeps running, and system audio is recorded as usual. False when idle.
-    public private(set) var microphoneMuted = false
+    public var microphoneMuted: Bool { micMutes.last.map { $0.end == nil } ?? false }
+    /// The muted stretches of this meeting, in order; only the last can be open. The same list goes to the manifest
+    /// (`mic_mutes`). A microphone chunk is dropped by where it starts on the timeline, not by when it is handled, so
+    /// what was captured after the mute is never written, nor what was captured before the unmute.
+    var micMutes: [PauseInterval] = []
     private let broadcaster = EventBroadcaster<RecordingEvent>()
     var audioSubscribers: [Track: (id: UUID, continuation: AsyncStream<AudioChunk>.Continuation)] = [:]
 
@@ -178,30 +182,26 @@ public actor RecordingSession {
     }
 
     /// Mutes or unmutes the microphone for the rest of this meeting, while recording or paused. Nothing is done to the
-    /// audio system: the source keeps delivering and its chunks are dropped, so the microphone track is silent for
-    /// the stretch (the writer fills it at the next chunk or at the stop). Setting the value it already has does
+    /// audio system: the source keeps delivering and its chunks that start inside the stretch are dropped, so the
+    /// microphone track is silent for it (the writer fills it at the next chunk or at the stop; a chunk that began
+    /// just before the mute is written whole, one that began just before the unmute is dropped whole). Setting the value it already has does
     /// nothing. Throws only `.notRecording`: a failed save of the interval is logged, the mute itself has taken effect.
     public func setMicrophoneMuted(_ muted: Bool) async throws {
         try await serialized {
             let (_, clock) = try active()
             guard microphoneMuted != muted else { return }
             let at = clock.now()
-            // Muting: what arrived before it is still written. Unmuting: what arrived while muted is still dropped.
-            await waitUntilIdle()
-            microphoneMuted = muted
+            if muted {
+                micMutes.append(PauseInterval(start: at))
+            } else {
+                micMutes[micMutes.count - 1].end = at
+            }
+            let mutes = micMutes
             updateSourcesPaused()
             broadcaster.yield(muted ? .microphoneMuted(at) : .microphoneUnmuted(at))
             Self.logger.notice("\(self.meetingID?.rawValue ?? "-", privacy: .public): microphone \(muted ? "muted" : "unmuted", privacy: .public) at \(String(format: "%.1f", at.seconds), privacy: .public) s")
             do {
-                try await persist { m in
-                    var mutes = m.micMutes ?? []
-                    if muted {
-                        mutes.append(PauseInterval(start: at))
-                    } else if let i = mutes.lastIndex(where: { $0.end == nil }) {
-                        mutes[i].end = at
-                    }
-                    m.micMutes = mutes
-                }
+                try await persist { $0.micMutes = mutes }
             } catch {
                 Self.log("microphone mute save", error)
             }
@@ -341,7 +341,7 @@ public actor RecordingSession {
         meetingID = id; self.clock = clock; self.startedAt = startedAt
         saver = ManifestSaver(store: manifests, initial: initial)
         monitor = SilenceMonitor(start: .zero); silenceWarning = false; failedTracks = []
-        microphoneMuted = false
+        micMutes = []
         toldNotArriving = []; micDetachedAt = nil; writerFailedTracks = []
         lastDiskCheck = nil; diskLowReported = false; diskStopRequested = false
         stats = [.mic: TrackStatistics(), .system: TrackStatistics()]
@@ -438,18 +438,22 @@ public actor RecordingSession {
         // Neither is the time after the microphone was detached for good (the grace time before an automatic stop).
         // Nor the time the microphone was muted: its audio was dropped on purpose.
         let health = trackHealth(until: end, pauses: pauses, micAwaySince: micDetachedAt,
-                                 micMutes: saver.latest.micMutes ?? [], meeting: id)
+                                 micMutes: micMutes, meeting: id)
         let loss = AudioLossRule.evaluate(health: health, failedTracks: failedTracks,
                                           recordedSeconds: max(0, end.seconds - pausedSeconds))
         if let loss {
             let detail = loss.map { "\($0.track.rawValue) \($0.seconds) s\($0.sourceFailed ? " (source failed)" : "")" }.joined(separator: ", ")
             Self.logger.notice("\(id.rawValue, privacy: .public): audio loss: \(detail, privacy: .public)")
         }
+        let mutes = micMutes
         let endedAt = startedAt.addingTimeInterval(end.seconds).truncatedToMilliseconds   // returned == saved
         let status: MeetingStatus = end.seconds < Self.minimumDurationSeconds ? .tooShort : .recorded
         let finish: @Sendable (inout Manifest) -> Void = { m in
             if let i = m.pauses.lastIndex(where: { $0.end == nil }) { m.pauses[i].end = end }
-            if let i = m.micMutes?.lastIndex(where: { $0.end == nil }) { m.micMutes?[i].end = end }
+            // The session's own list, so a mute whose save failed is still on record; an open one ends at the stop.
+            if !mutes.isEmpty {
+                m.micMutes = mutes.map { PauseInterval(start: $0.start, end: $0.end ?? end) }
+            }
             m.apply(changes)
             m.endedAt = endedAt
             m.status = status
@@ -478,7 +482,7 @@ public actor RecordingSession {
         for subscriber in audioSubscribers.values { subscriber.continuation.finish() }
         audioSubscribers = [:]
         state = .idle
-        microphoneMuted = false
+        micMutes = []
         meetingID = nil; clock = nil; monitor = nil; writers = TrackWriters(); saver = nil
         micSource = nil; systemSource = nil; ticker = nil
         queue = nil; consumer = nil

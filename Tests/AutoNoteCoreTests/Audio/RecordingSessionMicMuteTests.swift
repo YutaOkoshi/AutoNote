@@ -48,6 +48,23 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(!received.contains { if case .silenceWarning = $0 { true } else if case .sourceFailed = $0 { true } else { false } })
     }
 
+    /// The cut is by where a chunk starts on the timeline, not by when it is handled: what is captured after the
+    /// mute is dropped even if it is handled before the mute took effect, and the other way round at the unmute.
+    @Test func theCutFollowsTheTimelineNotTheOrderOfHandling() async throws {
+        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        h.clock.advance(10); try await h.session.setMicrophoneMuted(true)        // muted from 10 s
+        await h.mic.emit(AudioFixtures.tone(start: 8, seconds: 1))               // late, from before the mute: kept
+        await h.mic.emit(AudioFixtures.tone(start: 10, seconds: 1, value: 2000))
+        h.clock.advance(10); try await h.session.setMicrophoneMuted(false)       // unmuted from 20 s
+        await h.mic.emit(AudioFixtures.tone(start: 19, seconds: 1, value: 2000)) // late, from before the unmute: dropped
+        await h.mic.emit(AudioFixtures.tone(start: 20, seconds: 1, value: 3000))
+        h.clock.advance(5); let m = try await h.session.stop()
+        let mic = try h.samples(m, .mic), rate = Int(AudioChunk.sampleRate)
+        #expect(!mic.contains(2000))
+        #expect(mic[(8 * rate)..<(9 * rate)].allSatisfy { $0 == 1000 } && mic[(20 * rate)..<(21 * rate)].allSatisfy { $0 == 3000 })
+        #expect(mic[(9 * rate)..<(20 * rate)].allSatisfy { $0 == 0 })
+    }
+
     /// What was captured while muted must not be written after the unmute either, even when it is still queued.
     @Test func whatArrivedWhileMutedIsDroppedEvenWhenTheUnmuteComesRightAfter() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
@@ -208,6 +225,22 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         let none = try MeetingCombiner.plan([recording(3, start: 0, seconds: 100), recording(4, start: 200, seconds: 100)],
                                             newID: MeetingID(rawValue: "20261024-1400-eeee"), appVersion: "test")
         #expect(none.manifest.micMutes == nil)
+    }
+
+    /// The note's transcript says where the microphone was muted, like a pause.
+    @Test func theTranscriptMarksTheMutedStretches() {
+        func u(_ s: Double, _ speaker: Speaker, _ text: String) -> Utterance {
+            Utterance(start: t(s), end: t(s + 1), speaker: speaker, text: text, isFinal: true)
+        }
+        let us = [u(5, .me, "a"), u(100, .other, "b"), u(200, .me, "c")]
+        #expect(TranscriptMarkdown.render(us, pauses: [PauseInterval(start: t(150), end: t(170))],
+                                          micMutes: [PauseInterval(start: t(60), end: t(150)), PauseInterval(start: t(150), end: t(180))])
+                == "**[00:00:05] 自分**: a ^t00-00-05\n\n── マイクをミュート 00:01:00〜00:02:30 ──\n\n**[00:01:40] 相手**: b ^t00-01-40\n\n"
+                + "── 一時停止 00:02:30〜00:02:50 ──\n\n── マイクをミュート 00:02:30〜00:03:00 ──\n\n**[00:03:20] 自分**: c ^t00-03-20\n")
+        // Muted to the end: the line comes after the last utterance. Without mutes nothing changes.
+        #expect(TranscriptMarkdown.render([u(5, .other, "a")], pauses: [], micMutes: [PauseInterval(start: t(30), end: t(90))])
+                == "**[00:00:05] 相手**: a ^t00-00-05\n\n── マイクをミュート 00:00:30〜00:01:30 ──\n")
+        #expect(TranscriptMarkdown.render(us, pauses: []) == TranscriptMarkdown.render(us, pauses: [], micMutes: []))
     }
 
     @Test func theRecordingReportNamesTheMuteEvents() throws {

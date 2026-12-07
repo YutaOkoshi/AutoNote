@@ -22,17 +22,23 @@ public enum TranscriptMarkdown {
         return anchors[containing ?? candidates.last ?? 0]
     }
 
-    public static func render(_ utterances: [Utterance], pauses: [PauseInterval]) -> String {
+    /// `micMutes`: the stretches in which the microphone was muted in AutoNote (`manifest.micMutes`). Each gets a
+    /// line where it began, like a pause, so a reader sees why 「自分」 says nothing there while 「相手」 goes on.
+    public static func render(_ utterances: [Utterance], pauses: [PauseInterval], micMutes: [PauseInterval] = []) -> String {
         let anchors = anchors(for: utterances)
-        var remaining = pauses.sorted { $0.start < $1.start }[...]
+        // A pause that began at the same moment as a mute comes first.
+        let marks = pauses.map { (interval: $0, text: pauseParagraph($0)) } + micMutes.map { (interval: $0, text: micMuteParagraph($0)) }
+        var remaining = marks.enumerated().sorted {
+            ($0.element.interval.start, $0.offset) < ($1.element.interval.start, $1.offset)
+        }.map(\.element)[...]
         var paragraphs: [String] = []
         for (i, u) in utterances.enumerated() {
-            while let p = remaining.first, p.start <= u.start {
-                paragraphs.append(pauseParagraph(p)); remaining.removeFirst()
+            while let m = remaining.first, m.interval.start <= u.start {
+                paragraphs.append(m.text); remaining.removeFirst()
             }
             paragraphs.append("**[\(u.start.hhmmss)] \(u.speaker.displayName)**: \(flatten(u.text)) ^\(anchors[i])")
         }
-        paragraphs += remaining.map(pauseParagraph)
+        paragraphs += remaining.map(\.text)
         return paragraphs.isEmpty ? "" : paragraphs.joined(separator: "\n\n") + "\n"
     }
 
@@ -45,5 +51,9 @@ public enum TranscriptMarkdown {
 
     private static func pauseParagraph(_ p: PauseInterval) -> String {
         "── 一時停止 \(p.start.hhmmss)〜\(p.end?.hhmmss ?? "") ──"
+    }
+
+    private static func micMuteParagraph(_ p: PauseInterval) -> String {
+        "── マイクをミュート \(p.start.hhmmss)〜\(p.end?.hhmmss ?? "") ──"
     }
 }
