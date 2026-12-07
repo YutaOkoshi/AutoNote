@@ -96,6 +96,19 @@ import Testing
         try #expect(readTranscript(url).utterances.map(\.text) == ["前", "後"])
     }
 
+    @Test func micMuteAndUnmuteBecomeMarkersThatStayOutOfLiveJSON() async throws {
+        let (feed, _, _, url) = try makeFeed(mic: [u(5, .unknown, "前")], sys: [u(15, .unknown, "相手")])
+        _ = try await feed.start(language: .ja, hints: [])
+        try await waitUntil { await feed.snapshot().count == 2 }
+        await feed.microphoneMuted(true, at: TimelineTime(seconds: 10))
+        await feed.microphoneMuted(false, at: TimelineTime(seconds: 20))
+        let snap = await feed.snapshot()
+        #expect(snap.map(\.text) == ["前", "── マイクをミュート ──", "相手", "── マイクのミュートを解除 ──"])
+        #expect(snap.map(LiveFeed.isMarker) == [false, true, false, true])
+        _ = try await feed.finish()
+        try #expect(readTranscript(url).utterances.map(\.text) == ["前", "相手"])
+    }
+
     @Test func bookmarkMarkerTextWithoutNote() {
         #expect(LiveFeed.bookmarkMarkerText(nil) == "── ブックマーク ──")
         #expect(LiveFeed.bookmarkMarkerText("要確認") == "── ブックマーク: 要確認 ──")

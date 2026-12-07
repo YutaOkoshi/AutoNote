@@ -68,6 +68,10 @@ public actor LiveTranscriptionWiring: LiveTranscriptPort {
             await running?.feed.resume(at: t)
         case .bookmarked(let b):
             await running?.feed.bookmark(b)
+        case .microphoneMuted(let t):
+            await running?.feed.microphoneMuted(true, at: t)
+        case .microphoneUnmuted(let t):
+            await running?.feed.microphoneMuted(false, at: t)
         case .stopped(_, let reason):
             await stop(because: "recording stopped (\(reason.rawValue))")
         default:

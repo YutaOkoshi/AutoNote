@@ -373,6 +373,17 @@ private func all<T: Sendable>(_ stream: AsyncStream<T>) async -> [T]? {
         #expect(saved.utterances.map(\.text) == ["おはようございます", "よろしくお願いします"])
     }
 
+    // .microphoneMuted(10)・.microphoneUnmuted(20) → ライブの表示に印が 2 件
+    @Test func micMuteAndUnmuteBecomeMarkers() async throws {
+        let f = try LiveFixture()
+        await f.live.handle(.started(id))
+        await f.live.handle(.microphoneMuted(TimelineTime(seconds: 10)))
+        await f.live.handle(.microphoneUnmuted(TimelineTime(seconds: 20)))
+        let shown = await first(await f.live.updates()) { $0.filter(LiveFeed.isMarker).count == 2 }
+        #expect(shown?.filter(LiveFeed.isMarker).map(\.text) == [LiveFeed.micMutedMarkerText, LiveFeed.micUnmutedMarkerText])
+        await f.live.handle(.stopped(m(.recorded), .manual))
+    }
+
     // .paused(10)・.resumed(20)・.bookmarked(25) → 最後の updates() の LiveFeed.isMarker が 2 件
     @Test func pauseAndBookmarkBecomeMarkers() async throws {
         let f = try LiveFixture()
