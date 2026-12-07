@@ -46,5 +46,9 @@ public enum RecordingEvent: Sendable, Equatable {
     case audioArrivingAgain(Track)
     case microphoneDetached(TimelineTime)
     case microphoneAttached(TimelineTime, device: DeviceRef?)
+    /// The person muted the microphone in AutoNote: from here its audio is dropped (the source keeps running) and
+    /// system audio is recorded as usual. Ends with `microphoneUnmuted` or the stop.
+    case microphoneMuted(TimelineTime)
+    case microphoneUnmuted(TimelineTime)
     case stopped(Manifest, StopReason)
 }

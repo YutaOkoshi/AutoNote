@@ -92,6 +92,19 @@ public struct CoordinatorRecorderPort: RecorderPort {
         }
     }
 
+    public func setMicrophoneMuted(_ muted: Bool, origin: RecordingControlOrigin) async throws {
+        try await check(.muteMicrophone, origin)
+        do {
+            try await coordinator.setMicrophoneMuted(muted, origin: origin)
+        } catch AutoRecordError.notRecording {
+            throw AppCommandError.notRecording
+        } catch RecordingError.notRecording {
+            throw AppCommandError.notRecording
+        } catch {
+            throw AppCommandError.wrap(error)
+        }
+    }
+
     public func cancelCountdown(origin: RecordingControlOrigin) async { await coordinator.cancelCountdown(origin: origin) }
     public func setLanguage(_ l: Language) async { await coordinator.setLanguage(l) }
     public func handleNotice(_ action: UserNoticeAction, origin: RecordingControlOrigin) async {

@@ -49,6 +49,12 @@ public struct CommandRouter: IPCHandler {
         case .resume:
             try await ports.recorder.resume(origin: .cli)
             return IPCResult()
+        case .mute:
+            try await ports.recorder.setMicrophoneMuted(true, origin: .cli)
+            return IPCResult()
+        case .unmute:
+            try await ports.recorder.setMicrophoneMuted(false, origin: .cli)
+            return IPCResult()
         case .bookmark:
             return IPCResult(bookmark: try await ports.recorder.bookmark(note: args.note))
         case .list:
@@ -97,8 +103,10 @@ public struct CommandRouter: IPCHandler {
         case .grace:
             recorder.secondsRemaining = remaining(snap.deadline, from: current)
             recorder.elapsedSeconds = await elapsed(snap, from: current)
+            recorder.micMuted = snap.micMuted
         case .recording, .paused:
             recorder.elapsedSeconds = await elapsed(snap, from: current)
+            recorder.micMuted = snap.micMuted
         }
         // Finished jobs stay in the queue only for failure notices (X15); the CLI does not list them.
         let items = await ports.queue.status().items.filter { $0.state != "done" }.map { item -> QueueItemDTO in

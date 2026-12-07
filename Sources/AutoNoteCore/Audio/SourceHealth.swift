@@ -22,8 +22,9 @@ public struct TrackHealth: Codable, Equatable, Hashable, Sendable {
     /// System track: whole seconds in which another process was playing audio while no callback arrived. (With nobody
     /// playing, an idle tap delivers no callbacks at all, so `noCallbackSeconds` alone says nothing.) nil as above.
     public var suspectNoCallbackSeconds: Int?
-    /// Of `noCallbackSeconds`, those in which nothing was to be recorded: inside a pause of the recording, or after
-    /// the microphone was detached and did not come back before the stop. nil when there were none.
+    /// Of `noCallbackSeconds`, those in which nothing was to be recorded: inside a pause of the recording, while the
+    /// microphone was muted in AutoNote, or after the microphone was detached and did not come back before the stop.
+    /// nil when there were none.
     public var excludedNoCallbackSeconds: Int?
 
     public init(track: Track, noCallbackSeconds: Int, zeroSeconds: Int, restarts: Int, callbacks: Int,
@@ -105,8 +106,8 @@ public final class SourceHealth: Sendable {
 
     public func noteRestart() { state.withLock { $0.restarts += 1 } }
 
-    /// Set by the recording while it is paused: the source goes on delivering, but nothing is written, so it does
-    /// not rebuild for zeros or report audio as not arriving meanwhile.
+    /// Set by the recording while it is paused, and on the microphone while it is muted in AutoNote: the source goes
+    /// on delivering, but nothing is written, so it does not rebuild for zeros or report audio as not arriving meanwhile.
     public func setPaused(_ paused: Bool) { state.withLock { $0.paused = paused } }
     public var isPaused: Bool { state.withLock { $0.paused } }
 

@@ -70,13 +70,14 @@ public struct KeyCombo: Equatable, Hashable, Sendable, CustomStringConvertible {
 }
 
 public enum ShortcutAction: String, Sendable, CaseIterable {
-    case bookmark, toggleRecording, togglePause
+    case bookmark, toggleRecording, togglePause, toggleMicMute
 
     public var keyPath: WritableKeyPath<Shortcuts, String> {
         switch self {
         case .bookmark: \.bookmark
         case .toggleRecording: \.toggleRecording
         case .togglePause: \.togglePause
+        case .toggleMicMute: \.toggleMicMute
         }
     }
 }

@@ -93,6 +93,7 @@ public enum MeetingCombiner {
         var tracks: [TrackFile] = []
         var copies: [CombinePlan.Copy] = []
         var pauses: [PauseInterval] = []
+        var micMutes: [PauseInterval] = []
         var bookmarks: [Bookmark] = []
         var offsets: [MeetingID: Double] = [:]
         var nextIndex: [Track: Int] = [:]
@@ -117,11 +118,13 @@ public enum MeetingCombiner {
                                         startOffset: .init(seconds: offset + file.startOffset.seconds),
                                         durationSeconds: file.durationSeconds))
             }
-            // A pause still open at the stop lasted until the stop.
-            pauses += m.pauses.map {
+            // A pause (or a mute of the microphone) still open at the stop lasted until the stop.
+            let shifted: (PauseInterval) -> PauseInterval = {
                 PauseInterval(start: .init(seconds: offset + $0.start.seconds),
                               end: .init(seconds: $0.end.map { offset + $0.seconds } ?? end))
             }
+            pauses += m.pauses.map(shifted)
+            micMutes += (m.micMutes ?? []).map(shifted)
             bookmarks += m.bookmarks.map { Bookmark(at: .init(seconds: offset + $0.at.seconds), note: $0.note) }
         }
 
@@ -133,7 +136,8 @@ public enum MeetingCombiner {
             status: .recorded, silenceWarning: sources.contains { $0.silenceWarning },
             autonoteVersion: appVersion, mergedFrom: sources.map(\.id),
             audioHealth: TrackHealth.combine(sources.map(\.audioHealth)),
-            audioLoss: AudioLossRule.combine(sources.map(\.audioLoss)))
+            audioLoss: AudioLossRule.combine(sources.map(\.audioLoss)),
+            micMutes: micMutes.isEmpty ? nil : micMutes.sorted { $0.start < $1.start })
         return CombinePlan(manifest: manifest, sources: sources, copies: copies, offsets: offsets, gapSeconds: gap)
     }
 

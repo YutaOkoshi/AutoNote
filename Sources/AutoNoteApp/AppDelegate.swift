@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .bookmark: .bookmark(nil)
             case .toggleRecording: .toggleRecording
             case .togglePause: .togglePause
+            case .toggleMicMute: .toggleMicrophoneMute
             }
             Task { await model.perform(user, from: .hotkey) }
         }

@@ -51,6 +51,8 @@ public actor AutoRecordCoordinator {
     private var pendingLanguage: Language?
     /// The language of the session in progress.
     private var sessionLanguage: Language?
+    /// The microphone is muted for the session in progress (`setMicrophoneMuted`); false again when the session ends.
+    private var micMuted = false
 
     /// Devices asked about with `deviceSeenFirstTime`, by UID, so an answer given after unplugging can still register.
     private var askedToRegister: [String: DeviceIdentity] = [:]
@@ -167,6 +169,25 @@ public actor AutoRecordCoordinator {
         return try result.get()
     }
 
+    /// Mutes or unmutes the microphone of the recording in progress (recording, paused or in the grace period);
+    /// system audio is recorded as usual. Setting the value it already has does nothing. Throws
+    /// `AutoRecordError.notRecording` outside a recording, or what the recorder threw.
+    public func setMicrophoneMuted(_ muted: Bool, origin: RecordingControlOrigin) async throws {
+        let error = await serialized { () async -> (any Error)? in
+            guard isInSession else { return AutoRecordError.notRecording }
+            guard micMuted != muted else { return nil }
+            do { try await recorder.setMicrophoneMuted(muted) } catch {
+                Self.log(muted ? "mute microphone" : "unmute microphone", error)
+                return error
+            }
+            micMuted = muted
+            Self.logger.notice("microphone \(muted ? "muted" : "unmuted", privacy: .public) (origin: \(origin.rawValue, privacy: .public), state: \(self.machine.state.rawValue, privacy: .public))")
+            emitIfChanged()
+            return nil
+        }
+        if let error { throw error }
+    }
+
     public func setLanguage(_ language: Language) async {
         await serialized {
             if isInSession {
@@ -250,7 +271,7 @@ public actor AutoRecordCoordinator {
         return RecorderSnapshot(
             state: state, meetingID: inSession ? meetingID : nil, startedAt: inSession ? startedAt : nil,
             deviceName: machine.origin?.name, deadline: deadline, isManual: machine.trigger == .manual,
-            language: currentLanguage, banner: banner)
+            language: currentLanguage, banner: banner, micMuted: inSession && micMuted)
     }
 
     /// A new subscription per call; it first receives the current value. Subscribing passes the gate, so it never
@@ -384,6 +405,7 @@ public actor AutoRecordCoordinator {
         let language = pendingLanguage ?? machine.config.language
         sessionLanguage = language
         banner = nil; deadline = nil; meetingID = nil; startedAt = nil
+        micMuted = false   // every recording starts with the microphone on
         let device: DeviceRef? = if case .device(let identity) = choice { identity.deviceRef } else { nil }
         emitIfChanged()   // "recording, starting": no meetingID yet (Y11)
         do {
@@ -438,6 +460,7 @@ public actor AutoRecordCoordinator {
         timerHandle?.cancel(); timerHandle = nil
         meetingID = nil; startedAt = nil; deadline = nil; banner = nil
         sessionLanguage = nil; pendingLanguage = nil
+        micMuted = false
     }
 
     /// A device event as the coordinator sees it: the UID (public, an identifier), whether it is the recording's

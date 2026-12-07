@@ -77,6 +77,8 @@ public enum CLIParser {
         case "stop": return try noArguments(.stop)
         case "pause": return try noArguments(.pause)
         case "resume": return try noArguments(.resume)
+        case "mute": return try noArguments(.mute)
+        case "unmute": return try noArguments(.unmute)
         case "status": return try noArguments(.status)
         case "bookmark":
             return make(.bookmark, rest.isEmpty ? IPCArgs() : IPCArgs(note: rest.joined(separator: " ")))

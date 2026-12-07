@@ -1,6 +1,7 @@
 import Foundation
 
-/// The chunk consumer: one task per meeting reads the `ChunkQueue` in arrival order and, per chunk (unless paused),
+/// The chunk consumer: one task per meeting reads the `ChunkQueue` in arrival order and, per chunk (unless paused, or
+/// the microphone's while it is muted),
 /// feeds the silence monitor, writes the track (unless the track's writer failed), forwards to `audio(for:)` and saves any
 /// segment change. `waitUntilIdle` counts a chunk as handled only after all of that, including the save.
 extension RecordingSession {
@@ -25,6 +26,7 @@ extension RecordingSession {
         var chunk = incoming
         chunk.track = track
         if case .paused = state { return }   // paused audio is dropped and must not reach the silence monitor either
+        if track == .mic, microphoneMuted { return }   // so is the microphone's while it is muted; system audio goes on
         monitor?.observe(track, chunk: chunk)
         guard writers.accepts(track) else { return }
         let changes: [SegmentChange]

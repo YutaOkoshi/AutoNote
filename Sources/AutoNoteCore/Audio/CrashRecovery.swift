@@ -39,11 +39,13 @@ public struct CrashRecovery: Sendable {
         manifest.tracks = survivors
 
         let end = survivors.map { $0.startOffset.seconds + ($0.durationSeconds ?? 0) }.max() ?? 0
-        manifest.pauses = manifest.pauses.map { pause in
-            var p = pause
+        let closed: (PauseInterval) -> PauseInterval = { interval in
+            var p = interval
             if p.end == nil { p.end = TimelineTime(seconds: end) }
             return p
         }
+        manifest.pauses = manifest.pauses.map(closed)
+        manifest.micMutes = manifest.micMutes?.map(closed)
         manifest.endedAt = manifest.startedAt.addingTimeInterval(end)
         manifest.status = end < RecordingSession.minimumDurationSeconds ? .tooShort : .recorded
         try await manifests.save(manifest)

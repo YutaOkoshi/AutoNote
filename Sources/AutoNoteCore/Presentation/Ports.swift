@@ -5,7 +5,7 @@ public enum AppCommandError: Error, Equatable, Sendable {
     case notRecording, alreadyRecording, notFound(String), invalid(String), failed(String)
 }
 
-public enum RecorderCommand: Sendable { case start, stop, pause, resume, bookmark }
+public enum RecorderCommand: Sendable { case start, stop, pause, resume, bookmark, muteMicrophone }
 
 /// Which recorder commands are allowed in which state (spec §5.4, §5.9). Ports check this before acting.
 public enum RecorderCommandRules {
@@ -14,7 +14,7 @@ public enum RecorderCommandRules {
         case .start:
             // From the countdown a manual start discards the countdown (§5.9).
             if [.recording, .paused, .grace].contains(state) { throw .alreadyRecording }
-        case .stop, .bookmark:
+        case .stop, .bookmark, .muteMicrophone:
             if [.idle, .countdown].contains(state) { throw .notRecording }
         case .pause:
             switch state {
@@ -46,6 +46,9 @@ public protocol RecorderPort: Sendable {
     func pause(origin: RecordingControlOrigin) async throws
     func resume(origin: RecordingControlOrigin) async throws
     func bookmark(note: String?) async throws -> Bookmark
+    /// Mutes or unmutes the microphone of the recording in progress; system audio is recorded as usual. Setting the
+    /// value it already has is not an error.
+    func setMicrophoneMuted(_ muted: Bool, origin: RecordingControlOrigin) async throws
     func cancelCountdown(origin: RecordingControlOrigin) async
     func setLanguage(_ l: Language) async
     func handleNotice(_ action: UserNoticeAction, origin: RecordingControlOrigin) async

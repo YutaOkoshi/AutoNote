@@ -7,7 +7,7 @@ import Foundation
 /// stdin. EOF on stdin and SIGINT are `quit`. Exit codes: 0 after `quit`, 2 usage, 1 setup failure.
 enum DevAutoRecord {
     static let usage = "usage: autonote dev auto-record --vault <dir> --data <dir> [--countdown N] [--grace N] [--lang ja|en|auto]"
-        + "\n  stdin: yes|no|never <uid>, start <uid>, cancel, manual, pause, resume, bookmark [note], lang ja|en|auto, stop, quit"
+        + "\n  stdin: yes|no|never <uid>, start <uid>, cancel, manual, pause, resume, mute, unmute, bookmark [note], lang ja|en|auto, stop, quit"
 
     static func run(_ args: [String]) async -> Int32 {
         var vault: URL?
@@ -149,6 +149,8 @@ enum DevAutoRecord {
             await coordinator.pause(origin: .cli)
         case ("resume", nil):
             await coordinator.resume(origin: .cli)
+        case ("mute", nil), ("unmute", nil):
+            do { try await coordinator.setMicrophoneMuted(command == "mute", origin: .cli) } catch { await out.error("\(command) failed: \(error)") }
         case ("bookmark", let note):
             do {
                 await out.write(BookmarkLine(bookmark: try await coordinator.bookmark(note: note)))

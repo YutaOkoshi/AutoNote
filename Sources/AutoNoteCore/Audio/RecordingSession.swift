@@ -37,6 +37,9 @@ public actor RecordingSession {
     let timeZone: TimeZone
 
     public private(set) var state: SessionState = .idle
+    /// The person muted the microphone for this meeting (`setMicrophoneMuted`): its chunks are dropped where paused
+    /// audio is dropped, the source itself keeps running, and system audio is recorded as usual. False when idle.
+    public private(set) var microphoneMuted = false
     private let broadcaster = EventBroadcaster<RecordingEvent>()
     var audioSubscribers: [Track: (id: UUID, continuation: AsyncStream<AudioChunk>.Continuation)] = [:]
 
@@ -104,7 +107,7 @@ public actor RecordingSession {
         return clock.now()
     }
 
-    /// Live chunks of `track` for real-time transcription. Not fed while paused; finished at `stop` and when a `start`
+    /// Live chunks of `track` for real-time transcription. Not fed while paused (the microphone: nor while muted); finished at `stop` and when a `start`
     /// fails (so a stream made before a failed start never receives a later meeting's chunks).
     /// Calling again finishes the previous stream.
     public func audio(for track: Track) -> AsyncStream<AudioChunk> {
@@ -123,7 +126,8 @@ public actor RecordingSession {
     public func statistics() -> [Track: TrackStatistics] { stats }
 
     /// The peak of each track over the last second at `clock.now()`, `[mic, system]` in that order; `[]` when idle.
-    /// Paused audio is dropped before it is observed, so the values fall to `-infinity` while paused.
+    /// Paused audio is dropped before it is observed, so the values fall to `-infinity` while paused; so does the
+    /// microphone's while it is muted.
     public func levels() -> [TrackLevel] {
         guard state != .idle, let clock else { return [] }
         let now = clock.now()
@@ -143,7 +147,7 @@ public actor RecordingSession {
             let at = clock.now()
             await waitUntilIdle()                       // chunks that arrived before the pause are still written
             state = .paused(id)
-            setSourcesPaused(true)
+            updateSourcesPaused()
             let (changes, failures) = writers.transition { try $0.close(at: at) }
             await reportWriterFailures(failures)        // before the save, so a save failure cannot skip the report
             try await persist { $0.pauses.append(PauseInterval(start: at)); $0.apply(changes) }
@@ -160,7 +164,7 @@ public actor RecordingSession {
             let at = clock.now()
             let (changes, failures) = writers.transition(skippingFailed: true) { try $0.open(at: at) }
             state = .recording(id)
-            setSourcesPaused(false)
+            updateSourcesPaused()
             // Reported before the save, so a save failure cannot skip it.
             await reportWriterFailures(failures)
             try await persist { m in
@@ -170,6 +174,37 @@ public actor RecordingSession {
             broadcaster.yield(.resumed(at))
             // The recording goes on with the tracks that opened; the caller still learns that resume was incomplete.
             if let (_, error) = failures.first { throw error }
+        }
+    }
+
+    /// Mutes or unmutes the microphone for the rest of this meeting, while recording or paused. Nothing is done to the
+    /// audio system: the source keeps delivering and its chunks are dropped, so the microphone track is silent for
+    /// the stretch (the writer fills it at the next chunk or at the stop). Setting the value it already has does
+    /// nothing. Throws only `.notRecording`: a failed save of the interval is logged, the mute itself has taken effect.
+    public func setMicrophoneMuted(_ muted: Bool) async throws {
+        try await serialized {
+            let (_, clock) = try active()
+            guard microphoneMuted != muted else { return }
+            let at = clock.now()
+            // Muting: what arrived before it is still written. Unmuting: what arrived while muted is still dropped.
+            await waitUntilIdle()
+            microphoneMuted = muted
+            updateSourcesPaused()
+            broadcaster.yield(muted ? .microphoneMuted(at) : .microphoneUnmuted(at))
+            Self.logger.notice("\(self.meetingID?.rawValue ?? "-", privacy: .public): microphone \(muted ? "muted" : "unmuted", privacy: .public) at \(String(format: "%.1f", at.seconds), privacy: .public) s")
+            do {
+                try await persist { m in
+                    var mutes = m.micMutes ?? []
+                    if muted {
+                        mutes.append(PauseInterval(start: at))
+                    } else if let i = mutes.lastIndex(where: { $0.end == nil }) {
+                        mutes[i].end = at
+                    }
+                    m.micMutes = mutes
+                }
+            } catch {
+                Self.log("microphone mute save", error)
+            }
         }
     }
 
@@ -239,7 +274,7 @@ public actor RecordingSession {
         guard state != .idle, var monitor else { return }
         let now = elapsed()
         let paused = if case .paused = state { true } else { false }
-        let warnings = monitor.tick(now: now, paused: paused)
+        let warnings = monitor.tick(now: now, paused: paused, micMuted: microphoneMuted)
         self.monitor = monitor
         for warning in warnings { broadcaster.yield(.silenceWarning(warning)) }
         checkDiskSpace(at: now)
@@ -306,6 +341,7 @@ public actor RecordingSession {
         meetingID = id; self.clock = clock; self.startedAt = startedAt
         saver = ManifestSaver(store: manifests, initial: initial)
         monitor = SilenceMonitor(start: .zero); silenceWarning = false; failedTracks = []
+        microphoneMuted = false
         toldNotArriving = []; micDetachedAt = nil; writerFailedTracks = []
         lastDiskCheck = nil; diskLowReported = false; diskStopRequested = false
         stats = [.mic: TrackStatistics(), .system: TrackStatistics()]
@@ -400,7 +436,9 @@ public actor RecordingSession {
         let pauses = saver.latest.pauses
         let pausedSeconds = pauses.reduce(0.0) { $0 + max(0, ($1.end ?? end).seconds - $1.start.seconds) }
         // Neither is the time after the microphone was detached for good (the grace time before an automatic stop).
-        let health = trackHealth(until: end, pauses: pauses, micAwaySince: micDetachedAt, meeting: id)
+        // Nor the time the microphone was muted: its audio was dropped on purpose.
+        let health = trackHealth(until: end, pauses: pauses, micAwaySince: micDetachedAt,
+                                 micMutes: saver.latest.micMutes ?? [], meeting: id)
         let loss = AudioLossRule.evaluate(health: health, failedTracks: failedTracks,
                                           recordedSeconds: max(0, end.seconds - pausedSeconds))
         if let loss {
@@ -411,6 +449,7 @@ public actor RecordingSession {
         let status: MeetingStatus = end.seconds < Self.minimumDurationSeconds ? .tooShort : .recorded
         let finish: @Sendable (inout Manifest) -> Void = { m in
             if let i = m.pauses.lastIndex(where: { $0.end == nil }) { m.pauses[i].end = end }
+            if let i = m.micMutes?.lastIndex(where: { $0.end == nil }) { m.micMutes?[i].end = end }
             m.apply(changes)
             m.endedAt = endedAt
             m.status = status
@@ -439,6 +478,7 @@ public actor RecordingSession {
         for subscriber in audioSubscribers.values { subscriber.continuation.finish() }
         audioSubscribers = [:]
         state = .idle
+        microphoneMuted = false
         meetingID = nil; clock = nil; monitor = nil; writers = TrackWriters(); saver = nil
         micSource = nil; systemSource = nil; ticker = nil
         queue = nil; consumer = nil
@@ -457,7 +497,7 @@ public actor RecordingSession {
     private func watchHealth(of source: any AudioSource, track: Track, meeting id: MeetingID) {
         guard let health = source.health else { return }
         healthSources[track, default: []].append(health)
-        if case .paused = state { health.setPaused(true) }   // a microphone attached during a pause
+        if isDropped(track) { health.setPaused(true) }   // a microphone attached during a pause or while muted
         health.setFailureObserver { [weak self] message in
             Task { await self?.sourceStoppedDelivering(track, message: message, meeting: id) }
         }
@@ -469,9 +509,19 @@ public actor RecordingSession {
         }
     }
 
-    /// Sources go on delivering through a pause; they only learn of it so they leave zeros alone meanwhile.
-    private func setSourcesPaused(_ paused: Bool) {
-        for list in healthSources.values { for h in list { h.setPaused(paused) } }
+    /// A track whose audio is dropped right now: every track while paused, the microphone also while it is muted.
+    private func isDropped(_ track: Track) -> Bool {
+        if case .paused = state { return true }
+        return track == .mic && microphoneMuted
+    }
+
+    /// Sources go on delivering through a pause or a mute; they only learn of it so they leave zeros alone and say
+    /// nothing about audio not arriving meanwhile.
+    private func updateSourcesPaused() {
+        for (track, list) in healthSources {
+            let dropped = isDropped(track)
+            for h in list { h.setPaused(dropped) }
+        }
     }
 
     /// The source keeps running and keeps trying; the listener (a notification) tells the user while it still helps.
@@ -485,8 +535,9 @@ public actor RecordingSession {
             return
         }
         guard !failedTracks.contains(track) else { return }
-        guard case .recording = state else {
-            health.forgetNotArriving()   // paused meanwhile: not told, so the source may say it again after the resume
+        guard case .recording = state, !isDropped(track) else {
+            // Paused (or the microphone muted) meanwhile: not told, so the source may say it again afterwards.
+            health.forgetNotArriving()
             return
         }
         Self.logger.notice("\(id.rawValue, privacy: .public): \(track.rawValue, privacy: .public) audio is not arriving (\(seconds, privacy: .public) s)")
@@ -523,10 +574,10 @@ public actor RecordingSession {
     /// Per track with counters: seconds without callbacks, seconds of all-zero samples, rebuilds, dropped frames and
     /// (system audio) the seconds of both kinds in which another process was playing. Also logged.
     private func trackHealth(until end: TimelineTime, pauses: [PauseInterval], micAwaySince: TimelineTime?,
-                             meeting id: MeetingID) -> [TrackHealth]? {
+                             micMutes: [PauseInterval], meeting id: MeetingID) -> [TrackHealth]? {
         let result = [Track.mic, .system].compactMap { track -> TrackHealth? in
             guard let list = healthSources[track], !list.isEmpty else { return nil }
-            let away = track == .mic ? micAwaySince.map { [PauseInterval(start: $0)] } ?? [] : []
+            let away = track == .mic ? (micAwaySince.map { [PauseInterval(start: $0)] } ?? []) + micMutes : []
             return SourceHealth.summary(track: track, sources: list, endSeconds: end.seconds, pauses: pauses + away)
         }
         for h in result {

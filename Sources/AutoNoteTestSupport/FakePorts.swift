@@ -22,7 +22,8 @@ private struct Subscribers<Element: Sendable>: Sendable {
 // MARK: - Recorder
 
 /// Applies `RecorderCommandRules` against the current snapshot like `CoordinatorRecorderPort`, and moves the
-/// state on success (start → recording, stop → idle, pause → paused, resume → recording).
+/// state on success (start → recording, stop → idle, pause → paused, resume → recording; mute / unmute set
+/// `micMuted`, which a stop clears).
 public actor FakeRecorderPort: RecorderPort {
     public private(set) var calls: [String] = []
     /// The origin of every call that takes one, in call order (`calls` keeps its old strings).
@@ -62,7 +63,16 @@ public actor FakeRecorderPort: RecorderPort {
     public func stop(origin: RecordingControlOrigin) throws {
         origins.append(origin)
         try perform("stop", .stop)
+        snapshot.micMuted = false
         move(to: .idle)
+    }
+
+    public func setMicrophoneMuted(_ muted: Bool, origin: RecordingControlOrigin) throws {
+        origins.append(origin)
+        try perform(muted ? "mute" : "unmute", .muteMicrophone)
+        var s = snapshot
+        s.micMuted = muted
+        send(s)
     }
 
     public func pause(origin: RecordingControlOrigin) throws {

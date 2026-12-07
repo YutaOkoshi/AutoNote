@@ -16,6 +16,7 @@ public enum CLIRenderer {
     public static let usage = """
     usage: autonote start [--lang auto|ja|en]
            autonote stop | pause | resume
+           autonote mute | unmute
            autonote bookmark [メモ]
            autonote status [--json]
            autonote list [--since YYYY-MM-DD] [--json]
@@ -43,6 +44,8 @@ public enum CLIRenderer {
         case .stop: return CLIOutput(stdout: "録音を停止しました\n")
         case .pause: return CLIOutput(stdout: "録音を一時停止しました\n")
         case .resume: return CLIOutput(stdout: "録音を再開しました\n")
+        case .mute: return CLIOutput(stdout: "マイクをミュートしました（相手の音声は録音を続けます）\n")
+        case .unmute: return CLIOutput(stdout: "マイクのミュートを解除しました\n")
         case .bookmark: return CLIOutput(stdout: "ブックマークを追加しました\n")
         case .status: return CLIOutput(stdout: statusText(result.status ?? StatusResult()))
         case .list: return CLIOutput(stdout: listText(result.meetings ?? [], timeZone: timeZone))
@@ -99,11 +102,12 @@ public enum CLIRenderer {
     private static func recorderText(_ r: RecorderStatusDTO) -> String {
         let clock = clockText(r.elapsedSeconds ?? 0)
         let device = r.device.map { "（\($0)）" } ?? ""
+        let muted = r.micMuted == true ? "、マイクをミュート中" : ""
         switch r.state {
-        case "recording": return "録音中 \(clock)\(device)"
-        case "paused": return "一時停止中 \(clock)\(device)"
+        case "recording": return "録音中 \(clock)\(device)\(muted)"
+        case "paused": return "一時停止中 \(clock)\(device)\(muted)"
         case "countdown": return "開始待ち" + (r.secondsRemaining.map { "（あと \($0) 秒）" } ?? "")
-        case "grace": return "終了待ち" + (r.secondsRemaining.map { "（あと \($0) 秒）" } ?? "")
+        case "grace": return "終了待ち" + (r.secondsRemaining.map { "（あと \($0) 秒）" } ?? "") + muted
         case "idle": return "待機"
         default: return r.state
         }

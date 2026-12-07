@@ -8,9 +8,13 @@ public struct Shortcuts: Codable, Equatable, Sendable {
     public var bookmark: String
     public var toggleRecording: String
     public var togglePause: String
+    /// Mutes / unmutes the microphone while recording. JSON `toggle_mic_mute`.
+    public var toggleMicMute: String
 
-    public init(bookmark: String = "ctrl+option+b", toggleRecording: String = "ctrl+option+r", togglePause: String = "ctrl+option+p") {
+    public init(bookmark: String = "ctrl+option+b", toggleRecording: String = "ctrl+option+r", togglePause: String = "ctrl+option+p",
+                toggleMicMute: String = "ctrl+option+m") {
         self.bookmark = bookmark; self.toggleRecording = toggleRecording; self.togglePause = togglePause
+        self.toggleMicMute = toggleMicMute
     }
 
     public init(from decoder: any Decoder) throws {
@@ -19,6 +23,7 @@ public struct Shortcuts: Codable, Equatable, Sendable {
         bookmark = try c.decodeIfPresent(String.self, forKey: .bookmark) ?? d.bookmark
         toggleRecording = try c.decodeIfPresent(String.self, forKey: .toggleRecording) ?? d.toggleRecording
         togglePause = try c.decodeIfPresent(String.self, forKey: .togglePause) ?? d.togglePause
+        toggleMicMute = try c.decodeIfPresent(String.self, forKey: .toggleMicMute) ?? d.toggleMicMute
     }
 }
 

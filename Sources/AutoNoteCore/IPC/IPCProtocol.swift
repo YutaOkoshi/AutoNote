@@ -3,6 +3,8 @@ import Foundation
 /// The commands the `autonote` CLI can send to the app (requirements §16, one-to-one).
 public enum IPCCommand: String, Codable, Sendable, CaseIterable {
     case start, stop, pause, resume, bookmark, status, list, latest
+    /// The microphone only, while recording; system audio is recorded as usual.
+    case mute, unmute
     case `import`
     case regenerate
     case merge

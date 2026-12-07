@@ -86,6 +86,12 @@ struct MenuBarContent: View {
         case .pause(let shortcut):
             Button("一時停止") { run(model, .pause) }
                 .keyboardShortcut(shortcut.flatMap { KeyboardShortcut($0) })
+        case .muteMicrophone(let shortcut):
+            Button("マイクをミュート") { run(model, .setMicrophoneMuted(true)) }
+                .keyboardShortcut(shortcut.flatMap { KeyboardShortcut($0) })
+        case .unmuteMicrophone(let shortcut):
+            Button("マイクのミュートを解除") { run(model, .setMicrophoneMuted(false)) }
+                .keyboardShortcut(shortcut.flatMap { KeyboardShortcut($0) })
         case .readinessIssue(.outputFolder, let title):
             Button(title) { shell.showSettings(.general, using: openSettings) }
         case .readinessIssue(_, let title):

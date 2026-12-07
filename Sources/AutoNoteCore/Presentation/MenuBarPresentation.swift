@@ -2,6 +2,8 @@ import Foundation
 
 public enum MenuItem: Equatable, Sendable {
     case status(String), startRecording(shortcut: KeyCombo?), stop(shortcut: KeyCombo?), pause(shortcut: KeyCombo?), resume, bookmark, cancelCountdown, language(current: Language), openWindow
+    /// 「マイクをミュート」 / 「マイクのミュートを解除」: the microphone only, system audio is recorded as usual.
+    case muteMicrophone(shortcut: KeyCombo?), unmuteMicrophone(shortcut: KeyCombo?)
     case openLatestMinutes(enabled: Bool), minutesMissing(MeetingID, label: String), automationFailed(name: String, meetingID: MeetingID)
     /// A readiness problem that blocks minutes; choosing it opens the place to fix it.
     case readinessIssue(ReadinessRow.Item, title: String)
@@ -41,14 +43,20 @@ public struct MenuBarPresentation: Equatable, Sendable {
             if case .recordingLoss(let track, let reason) = $0 { RecordingLossCopy.menuLine(track, reason) } else { nil }
         }
         items += losses.map(MenuItem.status)
+        // A muted microphone is said in the menu and on the icon for as long as it lasts, so it is not forgotten.
+        let inSession = [.recording, .paused, .grace].contains(recorder.state)
+        let muted = inSession && recorder.micMuted
+        if muted { items.append(.status(micMutedLine)) }
 
         let bindings = ShortcutBindings(shortcuts)
         let toggle = bindings.combo(for: .toggleRecording), pause = bindings.combo(for: .togglePause)
+        let muteCombo = bindings.combo(for: .toggleMicMute)
+        let mute: MenuItem = muted ? .unmuteMicrophone(shortcut: muteCombo) : .muteMicrophone(shortcut: muteCombo)
         switch recorder.state {
         case .idle, .countdown: items.append(.startRecording(shortcut: toggle))
-        case .recording: items += [.stop(shortcut: toggle), .pause(shortcut: pause), .bookmark]
-        case .paused: items += [.stop(shortcut: toggle), .resume, .bookmark]
-        case .grace: items += [.stop(shortcut: toggle), .bookmark]
+        case .recording: items += [.stop(shortcut: toggle), .pause(shortcut: pause), mute, .bookmark]
+        case .paused: items += [.stop(shortcut: toggle), .resume, mute, .bookmark]
+        case .grace: items += [.stop(shortcut: toggle), mute, .bookmark]
         }
         if recorder.canCancelCountdown { items.append(.cancelCountdown) }
         if [.recording, .paused, .grace].contains(recorder.state) { items.append(.language(current: recorder.language)) }
@@ -66,7 +74,7 @@ public struct MenuBarPresentation: Equatable, Sendable {
         case .recording, .paused, .grace: starting ? nil : elapsedSeconds.map(clock)
         case .idle, .countdown: nil
         }
-        return MenuBarPresentation(symbol: losses.isEmpty ? symbol(recorder.state, queue: queue) : lossSymbol,
+        return MenuBarPresentation(symbol: losses.isEmpty ? symbol(recorder.state, micMuted: muted, queue: queue) : lossSymbol,
                                    title: title, items: items)
     }
 
@@ -116,12 +124,16 @@ public struct MenuBarPresentation: Equatable, Sendable {
 
     /// The icon while a track is not being recorded.
     public static let lossSymbol = "exclamationmark.triangle"
+    /// The icon while recording with the microphone muted in AutoNote.
+    public static let micMutedSymbol = "mic.slash"
+    /// The menu's line (and the window band's words) while the microphone is muted in AutoNote.
+    public static let micMutedLine = "マイクをミュート中（自分の声は録音されません）"
 
-    private static func symbol(_ state: RecorderState, queue: QueueStatus) -> String {
+    private static func symbol(_ state: RecorderState, micMuted: Bool, queue: QueueStatus) -> String {
         switch state {
         case .idle: queue.items.contains { $0.state == JobState.running.rawValue } ? "hourglass" : "waveform"
         case .countdown: "waveform"
-        case .recording, .grace: "record.circle"
+        case .recording, .grace: micMuted ? micMutedSymbol : "record.circle"
         case .paused: "pause.circle"
         }
     }

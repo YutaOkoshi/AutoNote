@@ -11,7 +11,8 @@ public struct SilenceWarning: Equatable, Sendable {
 }
 
 /// Decides when to tell the user that the microphone is silent or that system audio is not arriving.
-/// Only recorded (non-paused) time counts. Each warning is returned once.
+/// Only recorded (non-paused) time counts, and for the microphone only time in which it was not muted in AutoNote.
+/// Each warning is returned once.
 public struct SilenceMonitor: Sendable {
     public static let micWindowSeconds: Double = 15
     public static let systemWindowSeconds: Double = 60
@@ -51,11 +52,12 @@ public struct SilenceMonitor: Sendable {
         }
     }
 
-    public mutating func tick(now: TimelineTime, paused: Bool) -> [SilenceWarning] {
+    /// `micMuted`: the microphone is muted in AutoNote, so its audio is dropped on purpose and its window does not run.
+    public mutating func tick(now: TimelineTime, paused: Bool, micMuted: Bool = false) -> [SilenceWarning] {
         let delta = max(0, now.seconds - lastTick.seconds)
         lastTick = now
         if !paused {
-            micSeconds += delta
+            if !micMuted { micSeconds += delta }
             systemSilentSeconds += delta
         }
         var warnings: [SilenceWarning] = []
