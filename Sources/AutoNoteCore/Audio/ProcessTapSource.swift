@@ -33,6 +33,9 @@ public struct SystemTapRecoveryPolicy: Sendable, Equatable {
     public var zeroTimeout: Double
     /// …up to this, and goes back to `zeroTimeout` once a non-zero sample arrives.
     public var zeroRetryMax: Double
+    /// Rebuilds one stretch of zeros gets. Zeros that outlast them are taken as silence (an app that keeps its output
+    /// open and plays nothing): no more rebuilds until a non-zero sample arrives or the default output device changes.
+    public var maxZeroRebuilds: Int
     /// After the default output device changed, zeros for only this long are enough for one rebuild.
     public var zeroTimeoutAfterRouteChange: Double
     /// How long after the change the shorter wait applies. Sound that goes on arriving keeps the zeros short, so
@@ -45,11 +48,13 @@ public struct SystemTapRecoveryPolicy: Sendable, Equatable {
 
     public init(checkInterval: Duration = .milliseconds(250), stallTimeout: Double = 2, retryDelay: Double = 0.5,
                 maxConsecutiveFailures: Int = 5, maxRebuilds: Int = 30, rebuildBudgetReset: Double = 60,
-                zeroTimeout: Double = 5, zeroRetryMax: Double = 60, zeroTimeoutAfterRouteChange: Double = 2,
+                zeroTimeout: Double = 5, zeroRetryMax: Double = 60, maxZeroRebuilds: Int = 3,
+                zeroTimeoutAfterRouteChange: Double = 2,
                 routeChangeWindow: Double = 10, notArrivingAfter: Double = 60, probeTimeout: Duration = .seconds(1)) {
         self.checkInterval = checkInterval; self.stallTimeout = stallTimeout; self.retryDelay = retryDelay
         self.maxConsecutiveFailures = maxConsecutiveFailures; self.maxRebuilds = maxRebuilds
         self.rebuildBudgetReset = rebuildBudgetReset; self.zeroTimeout = zeroTimeout; self.zeroRetryMax = zeroRetryMax
+        self.maxZeroRebuilds = maxZeroRebuilds
         self.zeroTimeoutAfterRouteChange = zeroTimeoutAfterRouteChange; self.routeChangeWindow = routeChangeWindow
         self.notArrivingAfter = notArrivingAfter; self.probeTimeout = probeTimeout
     }
@@ -65,9 +70,14 @@ private final class IOCounters: Sendable {
 
 /// System audio (all processes except `excludeBundleIDs`) via a Core Audio process tap and a private aggregate device.
 ///
-/// Every hardware call runs on a dedicated serial queue so neither the actor's executor nor the main thread blocks
-/// (`AudioDeviceStart` can wait ~90 s on the permission dialog; teardown can block for minutes). Both waits are bounded:
-/// `start` throws `.timedOut(call: "AudioDeviceStart")` after `startTimeout`, `stop` gives up after `stopTimeout`.
+/// Permission first: without it no tap is created (`start` throws `.systemAudioPermission`). A tap made without the
+/// permission delivers nothing, and while the dialog is unanswered its `AudioDeviceStart` waits ~90 s inside the
+/// audio server and its teardown for minutes (measured), which is time other apps' audio calls may spend waiting too.
+/// While undetermined, `start` asks and waits for the answer at most `startTimeout`; that wait touches no audio.
+///
+/// Every hardware call runs on a dedicated serial queue so neither the actor's executor nor the main thread blocks.
+/// Both waits are bounded: `start` throws `.timedOut(call: "AudioDeviceStart")` after `startTimeout`, `stop` gives up
+/// after `stopTimeout`.
 ///
 /// Recovery: a tap can keep calling back with nothing but zeros, or stop calling back, while other apps play audio
 /// (seen on a real Mac: a whole meeting of exact zeros, and the app said nothing). Zeros alone prove nothing, though:
@@ -77,8 +87,12 @@ private final class IOCounters: Sendable {
 /// - no callback for `stallTimeout`: rebuild with back-off, and after `maxConsecutiveFailures` in a row (or
 ///   `maxRebuilds`) stop rebuilding and report through `health` (`MicrophoneRecoveryPolicy`'s budget);
 /// - only zeros for `zeroTimeout` (`zeroTimeoutAfterRouteChange` right after the default output device changed):
-///   rebuild, wait twice as long before the next one (up to `zeroRetryMax`), never give up, not even when such a
-///   rebuild leaves the tap down (it is then brought up again at the next wait).
+///   rebuild, wait twice as long before the next one (up to `zeroRetryMax`), at most `maxZeroRebuilds` times per
+///   stretch of zeros. Zeros that outlast them are taken as silence: the tap stays up and is left alone until a
+///   non-zero sample arrives or the default output device changes. (A meeting app plays exact zeros from the moment
+///   it joins until somebody speaks; every rebuild makes the audio server tear down and create a device while that
+///   app opens its own.) These rebuilds never end the source, not even when one leaves the tap down (it is then
+///   brought up again at the next wait, whatever the count).
 /// Neither while the recording is paused (`SourceHealth.setPaused`).
 /// Chunks keep their host-time stamps, so a rebuild's gap is silence on the track's timeline, not a shift.
 public actor ProcessTapSource: AudioSource {
@@ -120,6 +134,7 @@ public actor ProcessTapSource: AudioSource {
 
     private let clock: MeetingClock
     private let hardware: any TapHardware
+    private let permission: any SystemAudioPermissionChecking
     private let excludeBundleIDs: [String]
     private let layout: AggregateLayout
     private let stopTimeout: Duration
@@ -159,6 +174,9 @@ public actor ProcessTapSource: AudioSource {
     private var zeroWait = 0.0
     private var nextZeroRebuildAt = 0.0
     private var zeroRebuildsInStretch = 0
+    /// Rebuilds for zeros since the last non-zero sample or change of the default output device, against
+    /// `maxZeroRebuilds`.
+    private var zeroRebuildsUsed = 0
     /// The default output device as last seen, and when it was seen to change (until a rebuild or a non-zero sample).
     private var lastRoute: String?
     private var routeChangedAt: Double?
@@ -167,10 +185,11 @@ public actor ProcessTapSource: AudioSource {
     private var gaveUp = false
 
     public init(clock: MeetingClock, hardware: any TapHardware = CoreAudioTapHardware(),
+                permission: any SystemAudioPermissionChecking = UncheckedSystemAudioPermission(),
                 excludeBundleIDs: [String] = [Bundle.main.bundleIdentifier].compactMap { $0 },
                 layout: AggregateLayout = .tapOnly, stopTimeout: Duration = .seconds(5),
                 startTimeout: Duration = .seconds(10), policy: SystemTapRecoveryPolicy = .standard) {
-        self.clock = clock; self.hardware = hardware; self.excludeBundleIDs = excludeBundleIDs
+        self.clock = clock; self.hardware = hardware; self.permission = permission; self.excludeBundleIDs = excludeBundleIDs
         self.layout = layout; self.stopTimeout = stopTimeout; self.startTimeout = startTimeout
         self.policy = policy
     }
@@ -220,8 +239,14 @@ public actor ProcessTapSource: AudioSource {
         counters = IOCounters()
         retiredDropped = 0
 
-        // Bounded wait: `AudioDeviceStart` can block ~90 s while the permission dialog is unanswered. A bring-up that
-        // finishes after the timeout is torn down on `controlQueue` at once; its objects are never used.
+        if let refused = await permissionRefusal() {
+            Self.logger.error("system audio is not recorded: permission \(refused.rawValue, privacy: .public), no tap created")
+            state = .idle
+            throw AudioSourceError.systemAudioPermission(refused)
+        }
+
+        // Bounded wait. A bring-up that finishes after the timeout is torn down on `controlQueue` at once; its
+        // objects are never used.
         guard let result = await bringUp(timeout: startTimeout) else {
             Self.logger.error("start timeout")
             state = .idle
@@ -245,6 +270,31 @@ public actor ProcessTapSource: AudioSource {
         state = .running
         watchdog = makeWatchdog()
         if stopRequestedWhileStarting { await stop() }
+    }
+
+    /// nil when the tap may be created; otherwise why not. While undetermined it asks (the system dialog) and waits
+    /// for the answer at most `startTimeout`: the dialog stays up after that, and its answer counts from the next
+    /// recording on.
+    private func permissionRefusal() async -> SystemAudioPermissionStatus? {
+        let permission = self.permission
+        let status = permission.status()
+        Self.logger.notice("system audio permission: \(status.rawValue, privacy: .public)")
+        switch status {
+        case .authorized, .unknown: return nil
+        case .denied: return .denied
+        case .notDetermined:
+            Self.logger.notice("system audio permission is undetermined: asking")
+            let (answers, answer) = AsyncStream<Bool>.makeStream()
+            let asking = Task { answer.yield(await permission.request()); answer.finish() }
+            let timeout = Task { [startTimeout] in
+                try? await Task.sleep(for: startTimeout)
+                answer.yield(false); answer.finish()
+            }
+            defer { asking.cancel(); timeout.cancel() }
+            var granted = false
+            for await value in answers { granted = value; break }
+            return granted ? nil : (permission.status() == .denied ? .denied : .notDetermined)
+        }
     }
 
     /// The watchdog and any rebuild end first; then the teardown (bounded wait), then the drain task empties the ring
@@ -289,6 +339,7 @@ public actor ProcessTapSource: AudioSource {
         zeroWait = policy.zeroTimeout
         nextZeroRebuildAt = now
         zeroRebuildsInStretch = 0
+        zeroRebuildsUsed = 0
         lastRoute = nil
         routeChangedAt = nil
         downAfterZeroRebuild = false
@@ -341,6 +392,7 @@ public actor ProcessTapSource: AudioSource {
                 // Zeros that were already going on wait the shorter time too, so the new output can settle.
                 Self.logger.notice("system tap: default output device changed \(answer?.description ?? "", privacy: .public)")
                 routeChangedAt = now
+                zeroRebuildsUsed = 0
                 zeroWait = policy.zeroTimeout
                 nextZeroRebuildAt = now + policy.zeroTimeoutAfterRouteChange
             }
@@ -370,6 +422,7 @@ public actor ProcessTapSource: AudioSource {
                 Self.logger.notice("system audio is non-zero again after \(self.zeroRebuildsInStretch, privacy: .public) rebuild(s) for zeros")
             }
             zeroRebuildsInStretch = 0
+            zeroRebuildsUsed = 0
             zeroWait = policy.zeroTimeout
             nextZeroRebuildAt = now
             // `routeChangedAt` stays: the sample may be from just before the change (the look that sees the change
@@ -414,7 +467,8 @@ public actor ProcessTapSource: AudioSource {
         if zeroRebuildsInStretch > 0, zeros >= policy.notArrivingAfter {
             counts.reportNotArriving(seconds: Int(zeros))   // once per stretch of zeros
         }
-        guard now >= nextZeroRebuildAt else { return }
+        // Zeros that outlasted their rebuilds are silence as far as anyone can tell: the tap is left alone.
+        guard zeroRebuildsUsed < policy.maxZeroRebuilds, now >= nextZeroRebuildAt else { return }
         routeChangedAt = nil
         let reason = "only zero samples for \(Self.seconds(zeros)) s while another process plays audio\(early ? ", after the output device changed" : "")"
         rebuildTask = Task { await self.rebuild(reason: reason, stall: false) }
@@ -443,6 +497,7 @@ public actor ProcessTapSource: AudioSource {
             backoff = policy.retryDelay * Double(1 << min(consecutiveFailures - 1, 6))
         } else {
             zeroRebuildsInStretch += 1
+            zeroRebuildsUsed += 1
         }
         counts.noteRestart()
         let hardware = self.hardware
@@ -486,6 +541,9 @@ public actor ProcessTapSource: AudioSource {
                 nextZeroRebuildAt = after + zeroWait
             }
             Self.logger.notice("system tap rebuild #\(attempt, privacy: .public) restarted the tap (\(Int(up.format.mSampleRate.rounded()), privacy: .public) Hz \(Int(up.format.mChannelsPerFrame), privacy: .public) ch)")
+            if !stall, zeroRebuildsUsed >= policy.maxZeroRebuilds {
+                Self.logger.notice("system tap: \(self.zeroRebuildsUsed, privacy: .public) rebuild(s) for zeros used; if the zeros go on they are taken as silence, no more rebuilds until a non-zero sample arrives or the output device changes")
+            }
         }
     }
 

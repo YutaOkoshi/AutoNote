@@ -25,7 +25,7 @@ public struct LiveAudioSourceFactory: AudioSourceFactory {
     }
 
     public func makeSystemSource(clock: MeetingClock) -> any AudioSource {
-        ProcessTapSource(clock: clock, layout: tapLayout)
+        ProcessTapSource(clock: clock, permission: TCCSystemAudioPermission(), layout: tapLayout)
     }
 
     public func makeMicrophoneSource(deviceUID: String?, clock: MeetingClock) -> any AudioSource {
