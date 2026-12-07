@@ -277,6 +277,7 @@ public actor ProcessTapSource: AudioSource {
     /// nil when the tap may be created; otherwise why not. While undetermined it asks (the system dialog) and waits
     /// for the answer at most `startTimeout`: the dialog stays up after that, and its answer counts from the next
     /// recording on.
+    /// `.notDetermined` is returned only when that wait ran out, so "asked and not answered" is what it means.
     private func permissionRefusal() async -> SystemAudioPermissionStatus? {
         let permission = self.permission
         let status = permission.status()
@@ -286,16 +287,26 @@ public actor ProcessTapSource: AudioSource {
         case .denied: return .denied
         case .notDetermined:
             Self.logger.notice("system audio permission is undetermined: asking")
-            let (answers, answer) = AsyncStream<Bool>.makeStream()
+            // nil: the time ran out with the dialog still up.
+            let (answers, answer) = AsyncStream<Bool?>.makeStream()
             let asking = Task { answer.yield(await permission.request()); answer.finish() }
             let timeout = Task { [startTimeout] in
                 try? await Task.sleep(for: startTimeout)
-                answer.yield(false); answer.finish()
+                answer.yield(nil); answer.finish()
             }
             defer { asking.cancel(); timeout.cancel() }
-            var granted = false
-            for await value in answers { granted = value; break }
-            return granted ? nil : (permission.status() == .denied ? .denied : .notDetermined)
+            var answered: Bool?
+            for await value in answers { answered = value; break }
+            switch (answered, permission.status()) {
+            case (true?, _), (_, .authorized): return nil
+            case (_, .denied): return .denied
+            case (nil, _): return .notDetermined
+            case (false?, _):
+                // Refused without a denial on record: no dialog can have been answered (the system may not put one
+                // up at all, as on a managed Mac). The check has told nothing, so the tap is tried as before it existed.
+                Self.logger.error("system audio permission: the request came back refused but nothing is on record; going ahead without the check")
+                return nil
+            }
         }
     }
 

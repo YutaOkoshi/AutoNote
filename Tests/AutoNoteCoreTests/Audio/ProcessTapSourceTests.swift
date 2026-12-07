@@ -66,6 +66,18 @@ private final class ChunkCollector: Sendable {
         #expect(hw.calls.isEmpty)
     }
 
+    /// The request comes back refused at once and nothing is on record (no dialog was shown, as a managed Mac may
+    /// do): that is not "asked and not answered", and not a denial either. The check has told nothing, so the tap is
+    /// created as before the check existed.
+    @Test func aRequestRefusedWithoutARecordGoesAhead() async throws {
+        let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.notDetermined, answer: false, recordsAnswer: false)
+        let src = source(hw, permission)
+        try await src.start { _ in }
+        #expect(permission.requestCount == 1 && permission.status() == .notDetermined)
+        #expect(hw.calls == ["createTap", "tapFormat", "createAggregate", "createIOProc", "start"])
+        await src.stop()
+    }
+
     /// The system does not say (the check is unavailable): as before the check existed, the tap is created.
     @Test func anUnknownPermissionGoesAhead() async throws {
         let hw = FakeTapHardware(); let permission = FakeSystemAudioPermission(.unknown)

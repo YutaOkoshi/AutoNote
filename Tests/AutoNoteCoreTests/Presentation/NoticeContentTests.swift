@@ -174,7 +174,10 @@ import AutoNoteCore
             for word in words + ["相手の声", "始め直して"] { #expect(content.body.contains(word)) }
             #expect(!content.body.contains("ディスク"))
         }
-        #expect(RecordingLossCopy.menuLine(.system, .permissionDenied) == RecordingLossCopy.menuLine(.system, .sourceFailed))
+        // The menu bar's line names the cause as well (notifications may be hidden during a meeting).
+        #expect(RecordingLossCopy.menuLine(.system, .permissionDenied) == "⚠ システム音声の録音が許可されていません")
+        #expect(RecordingLossCopy.menuLine(.system, .permissionUnanswered) == RecordingLossCopy.menuLine(.system, .permissionDenied))
+        #expect(RecordingLossCopy.menuLine(.system, .sourceFailed) == "⚠ システム音声を録音できていません")
         #expect(NoticeRelay.withdrawals(for: .sourceNotPermitted(.system, asked: false))
                 == NoticeRelay.withdrawals(for: .sourceFailed(.system, message: "x")))
         let m = Manifest(id: Self.mid, title: nil, startedAt: Date(timeIntervalSince1970: 0), endedAt: nil, source: .live, device: nil, language: .ja, tracks: [], pauses: [], bookmarks: [], status: .recorded, silenceWarning: false, autonoteVersion: "test")

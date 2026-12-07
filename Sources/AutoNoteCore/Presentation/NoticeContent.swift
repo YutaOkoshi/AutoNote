@@ -19,7 +19,8 @@ public enum RecordingLossCopy {
     public static func menuLine(_ track: Track, _ reason: RecordingLossReason) -> String {
         let name = AudioLossPresentation.trackName(track)
         switch reason {
-        case .sourceFailed, .permissionDenied, .permissionUnanswered: return "⚠ \(name)を録音できていません"
+        case .sourceFailed: return "⚠ \(name)を録音できていません"
+        case .permissionDenied, .permissionUnanswered: return "⚠ \(name)の録音が許可されていません"
         case .notArriving, .nothingArrived: return "⚠ \(name)が録音に入っていません"
         }
     }

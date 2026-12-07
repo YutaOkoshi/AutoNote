@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Whether this app may record system audio (the "Screen & System Audio Recording" privacy setting, audio only).
 /// `unknown`: the system did not say (the check is unavailable); the source then goes ahead as if allowed.
@@ -32,6 +33,7 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
     private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
     private typealias Request = @convention(c) (CFString, CFDictionary?, @convention(block) @escaping (Bool) -> Void) -> Void
 
+    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "ProcessTapSource")
     private static let service = "kTCCServiceAudioCapture"
     /// Both calls or neither: without the request an undetermined permission could never be asked for.
     private static let calls: (preflight: Preflight, request: Request)? = {
@@ -43,14 +45,23 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
     public init() {}
 
     public func status() -> SystemAudioPermissionStatus {
-        guard let calls = Self.calls else { return .unknown }
-        return Self.status(preflight: calls.preflight(Self.service as CFString, nil))
+        guard let calls = Self.calls else {
+            Self.logger.notice("system audio permission: the TCC calls were not found, nothing is checked")
+            return .unknown
+        }
+        let result = calls.preflight(Self.service as CFString, nil)
+        // The raw value too: 1 is also what a service name TCC does not know gets, which a log can tell from a denial
+        // only by what the privacy settings show.
+        Self.logger.notice("system audio permission: TCC preflight = \(result, privacy: .public)")
+        return Self.status(preflight: result)
     }
 
     /// TCC's preflight result: 0 granted, 1 denied, 2 not asked yet; anything else is not known to this code.
     /// The call is undocumented. Seen on macOS 27.2 from a process whose responsible app had been granted system
     /// audio and never asked about the camera: 0 for `kTCCServiceAudioCapture`, 2 for `kTCCServiceCamera`, 1 for a
-    /// service name that does not exist. A denial of system audio itself was not put to the test.
+    /// service name that does not exist. A fresh app (its own bundle identifier, never asked) got 2 for
+    /// `kTCCServiceAudioCapture`, and `TCCAccessRequest` then made tccd put up the dialog (`AUTHREQ_PROMPTING`).
+    /// A denial of system audio itself was not put to the test (it takes a click on that dialog).
     static func status(preflight result: Int32) -> SystemAudioPermissionStatus {
         switch result {
         case 0: .authorized
