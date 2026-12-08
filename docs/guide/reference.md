@@ -13,6 +13,7 @@
 | `autonote mute` / `unmute` | マイクだけをミュート / 解除（録音中のみ。相手の音声は録り続ける。0.8.4 以降。ミュート中は `autonote status --json` の `status.recorder.mic_muted` が `true`） |
 | `autonote bookmark [メモ]` | ブックマーク（録音中のみ） |
 | `autonote status [--json]` | 録音器の状態と待ち行列 |
+| `autonote diagnose` | 診断データを集めて、できた zip のパスを出す（0.8.5 以降。[録音中にほかのアプリが止まるとき](#録音中にほかのアプリzoom-などが止まるとき) を参照） |
 | `autonote list [--since YYYY-MM-DD] [--json]` | 会議一覧 |
 | `autonote latest [--open] [--json]` | 最新の議事録ファイルのパス |
 | `autonote import <file>` | 音声ファイルの取り込み |
@@ -133,6 +134,37 @@
 - `translation_shown`: 文字起こしの「訳文」スイッチ（既定 `true`）
 
 翻訳モデルは `~/Library/Application Support/AutoNote/models/translation/` に、訳文は会議ごとに `transcripts/<会議ID>/translation.json`（確定版の訳）と `live-translation.json`（録音中の訳。確定版の訳ができると消える）に保存する。文字起こしのファイル（`final.json` など）は書き換えない。モデルの重みには PLaMo Community License が適用され、業務（社内利用を含む）で使う場合は PFN への事前登録が要る（README の「翻訳モデル」を参照）。
+
+## 録音中にほかのアプリ（Zoom など）が止まるとき
+
+AutoNote の録音中に、Zoom などの会議アプリが参加の途中で止まる・応答しなくなることがあれば、**AutoNote を終了する前に**、メニューバーの AutoNote のメニューから **診断データを集める…** を押す（0.8.5 以降。ターミナルなら `autonote diagnose`）。止まっているアプリは、そのままにしておく。1 分ほどで Finder が開き、`AutoNote-diagnostics-<日時>.zip` が選ばれた状態になる。この zip を開発者に渡す。集めている間も録音は続き、設定は何も変わらない。
+
+zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で、新しいものから 5 つだけ残る。
+
+| 入っているもの | 中身 |
+|---|---|
+| `summary.txt` | 何が取れて、何が取れなかったか |
+| `autonote-audio.log` | AutoNote が macOS の音声の仕組みを呼んだ記録（時刻・呼び出しの名前・かかった時間・結果）、音声デバイスの一覧と変化、音声を開いているアプリの変化 |
+| `autonote-calls-in-flight.txt` | 集めた時点で、まだ戻ってきていない AutoNote の呼び出し |
+| `sample-zoom.us-<番号>.txt` など | Zoom・AutoNote の各スレッドがどこで待っていたか（macOS の `sample` コマンドの結果。5 秒ぶん） |
+| `audio-state.txt` | 音声デバイスの一覧、既定の入出力、音声を開いているアプリ |
+| `system-audio-log.txt` | macOS の音声まわりのログ（直近 15 分） |
+| `machine.txt` ほか | 機種、macOS・AutoNote・Zoom の版、入っている音声ドライバ、会社の管理（MDM）に登録されているか、動いているプロセスの名前 |
+
+管理者の権限は要らない。権限が無いと取れないもの（macOS の音声サーバー `coreaudiod` の `sample`、管理者でないユーザーでの macOS のログ）は、取れなかったことが `summary.txt` に残る。
+
+**入らないもの**: 音声、文字起こし、議事録、会議の題名、参加者の名前、ほかのアプリの起動時の引数（会議のリンクが入りうるため）。**入るもの**のうち気にする人がいそうなのは、音声デバイスの名前（「◯◯の AirPods」のように持ち主の名前が付いていることがある）と、動いているアプリの名前。ホームフォルダのパスは `~` に置き換える。
+
+`autonote-audio.log` のもとになるログは、AutoNote が動いているあいだ常に `~/Library/Application Support/AutoNote/logs/audio.log` に書かれている（上限は 2 MB。超えると `audio.log.1` に 1 世代だけ残すので、合わせて最大 4 MB）。診断データを集める前に AutoNote を終了してしまったときは、このファイルを渡す。読み方:
+
+| ログの行 | 意味 |
+|---|---|
+| `call AudioDeviceStart [tap aggregate #91] -> status=0 in 12.3 ms` | 音声の仕組みへの呼び出し 1 回。何に対して呼び、何ミリ秒かかり、何が返ったか |
+| `SLOW call …` | 0.25 秒以上かかった呼び出し |
+| `STUCK call … has not returned after 2.0 s` | 呼び出しが戻ってきていない（2 秒・10 秒・60 秒・300 秒の時点で、まだ待っていれば 1 行ずつ出る） |
+| `process opened audio: us.zoom.xos pid 900 running input+output on #81,#70` | ほかのアプリが音声を開いた（閉じたときは `process closed audio`） |
+| `device #81 "…": sample rate 16000 -> 24000 Hz` | デバイスのサンプルレート・チャンネル数・動作中かどうかの変化（1 秒ごとに見て、変わったときだけ出る） |
+| `machine: Mac16,1 (…), macOS …, AutoNote 0.8.5, Zoom 6.x` | 機種と版（アプリの起動時と、録音の開始ごと） |
 
 ## ログで理由を調べる
 
