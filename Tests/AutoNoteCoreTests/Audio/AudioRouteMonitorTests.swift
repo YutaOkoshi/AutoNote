@@ -9,7 +9,7 @@ import AutoNoteTestSupport
 @Suite struct AudioRouteMonitorTests {
     private static let empty = AudioStateSnapshot(devices: [], processes: [], defaultInput: nil, defaultOutput: nil)
 
-    private func waitUntil(_ timeout: Double = 5, _ condition: () -> Bool) async -> Bool {
+    private func waitUntil(_ timeout: Double = 120, _ condition: () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() { return true }

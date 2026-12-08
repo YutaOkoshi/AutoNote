@@ -44,12 +44,12 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 
 ### 録音まわりのログはファイルにも書く（`AudioLog`・`AudioTrace`）
 
-録音の経路（`Sources/AutoNoteCore/Audio` と `Devices`）のログは `Logger` ではなく `AudioLog`（`Sources/AutoNoteCore/Diagnostics/AudioLog.swift`）で書く。呼び方は `Logger` と同じ（`logger.notice("… \(x, privacy: .public)")`）で、統合ログに加えて `<データ領域>/logs/audio.log` にも同じ行が入る（`debug`・`info` も入る）。手の届かない Mac で起きたことを、持ち主が渡す 1 つのファイルで読むためのもの。
+録音の経路（`Sources/AutoNoteCore/Audio` と `Devices`）のログは `Logger` ではなく `AudioLog`（`Sources/AutoNoteCore/Diagnostics/AudioLog.swift`）で書く。呼び方は `Logger` と同じ（`logger.notice("… \(x, privacy: .public)")`）だが、`privacy:` を書かなかった差し込みは `Logger` と逆に**公開**になる（ファイルに残すためのログなので）。人やデバイスの名前を差し込むときは `fileOnly` を使う。統合ログに加えて `<データ領域>/logs/audio.log` にも同じ行が入る（`debug`・`info` も入る）。手の届かない Mac で起きたことを、持ち主が渡す 1 つのファイルで読むためのもの。
 
-- 音声の仕組み（Core Audio・AVAudioEngine・TCC）を呼ぶ所は `AudioTrace.shared.call("呼び出しの名前", "対象") { … }` で包む。名前・対象・かかった時間・結果が 1 行残り、0.25 秒以上は `SLOW`、戻らない呼び出しは 2・10・60・300 秒の時点で `STUCK` が出る。1 秒に何度も呼ぶ読み取りは `quiet: true`（遅いときと失敗したときだけ残る）
+- 音声の仕組み（Core Audio・AVAudioEngine・TCC）を呼ぶ所は `AudioTrace.shared.call("呼び出しの名前", "対象") { … }` で包む。名前・対象・かかった時間・結果が 1 行残り、0.25 秒以上は `SLOW`、戻らない呼び出しは 2・10・60・300 秒を過ぎた時点で `STUCK` が出る（見張りは全体で 1 本、1 秒ごと。待っている呼び出しが無いあいだは動かない）。プロパティのリスナーの付け外しや `installTap` のような「すぐ戻るはず」の呼び出しも包む（戻らないときに `STUCK` と `autonote-calls-in-flight.txt` に出るのは、包んだ呼び出しだけ）。1 秒に何度も呼ぶ読み取りは `quiet: true`（遅いときと失敗したときだけ残る）
 - デバイスの名前を含む行は `fileOnly` で書く（統合ログには出さない）。音声・文字起こし・人の名前は、どちらにも書かない
-- 録音中は `CoreAudioRouteMonitor` が 2 秒ごとに音声の状態（`AudioStateSnapshot`）を読み、変わった所だけを書く。読み取りは専用のキューで動き、`stop()` はそれを待たない（音声サーバーが答えないときに、録音の停止を巻き込まないため）
-- 「診断データを集める…」と `autonote diagnose` は `DiagnosticsCollector`。集めるコマンドを足すときは `steps(processes:folder:)` に足し、ほかのプロセスの引数や会議の中身が入らないことを確かめる
+- 録音中は `CoreAudioRouteMonitor` が 2 秒ごとに音声の状態（`AudioStateSnapshot`）を読み、変わった所だけを書く。読み取りは専用のキューで動き、`stop()` はそれを待たない（音声サーバーが答えないときに、録音の停止を巻き込まないため）。この読み取りは 0.8.5 で足したもので、1 回につき音声サーバーへの問い合わせが数百回になる（開発機ではまとめて 13 ms 前後）。止まる現象の起き方が 0.8.4 までと変わったら、まずこれを疑う（`CoreAudioRouteMonitor(pollInterval: 0)` で読み取りだけ止まる）
+- 「診断データを集める…」と `autonote diagnose` は `DiagnosticsCollector`。集めるコマンドを足すときは `steps(processes:audioClients:folder:)` に足し、ほかのプロセスの引数や会議の中身が入らないことを確かめる。どの手順にも時間の上限を付ける（止まっている最中に集めるためのものなので）。`sample` を時間切れで終わらせたあと、対象のプロセスが止められたままにならないかは確かめていない（`sample` の上限は 30 秒で、ふつうは 6 秒ほどで終わる）
 - テストでは `AudioLog.install` を呼ばないかぎりファイルは作られない
 
 ### 使われなかった設定値・ライブ要約の失敗・ライブの復号の遅れをログで読む
