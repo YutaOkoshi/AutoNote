@@ -29,6 +29,11 @@ public final class MeetingAppWatch: @unchecked Sendable {   // `observers` is se
         "com.tinyspeck.slackmacgap",
     ]
 
+    /// Zoom's helpers have identifiers of their own (`us.zoom.caphost`, `us.zoom.aomhost`, `us.zoom.CptHost`): some start
+    /// when a meeting is joined. They show in the running line; macOS posts no launch or quit notification for them
+    /// (they have no Dock icon), so they leave no event line.
+    static func isMeetingApp(_ bundleID: String) -> Bool { bundleIDs.contains(bundleID) || bundleID.hasPrefix("us.zoom.") }
+
     private static let log = AudioLog(category: "App")
     private let center: NotificationCenter
     private let write: @Sendable (String) -> Void
@@ -66,7 +71,7 @@ public final class MeetingAppWatch: @unchecked Sendable {   // `observers` is se
 
     /// nil for an app that is not a meeting app.
     static func eventLine(_ event: Event, bundleID: String?, pid: Int32) -> String? {
-        guard let bundleID, bundleIDs.contains(bundleID) else { return nil }
+        guard let bundleID, isMeetingApp(bundleID) else { return nil }
         return "meeting app \(event.rawValue): \(bundleID) pid \(pid)"
     }
 
@@ -81,7 +86,7 @@ public final class MeetingAppWatch: @unchecked Sendable {   // `observers` is se
 
     public static func running() -> [App] {
         NSWorkspace.shared.runningApplications.compactMap { app in
-            guard let id = app.bundleIdentifier, bundleIDs.contains(id) else { return nil }
+            guard let id = app.bundleIdentifier, isMeetingApp(id) else { return nil }
             return App(bundleID: id, pid: app.processIdentifier, launched: app.launchDate)
         }
     }

@@ -20,6 +20,9 @@ import Testing
         #expect(MeetingAppWatch.eventLine(.launched, bundleID: "us.zoom.xos", pid: 901) == "meeting app launched: us.zoom.xos pid 901")
         #expect(MeetingAppWatch.eventLine(.quit, bundleID: "us.zoom.xos", pid: 901) == "meeting app quit: us.zoom.xos pid 901")
         #expect(MeetingAppWatch.eventLine(.launched, bundleID: "com.apple.Safari", pid: 5) == nil)
+        // Zoom's helpers (started when a meeting is joined) count as Zoom.
+        #expect(MeetingAppWatch.isMeetingApp("us.zoom.aomhost") && MeetingAppWatch.isMeetingApp("us.zoom.caphost"))
+        #expect(!MeetingAppWatch.isMeetingApp("us.zoomx.other"))
         #expect(MeetingAppWatch.eventLine(.launched, bundleID: nil, pid: 5) == nil)
     }
 
