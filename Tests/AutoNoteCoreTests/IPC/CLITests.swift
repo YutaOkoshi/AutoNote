@@ -30,6 +30,16 @@ private func inv(_ c: IPCCommand, json: Bool = false, args: IPCArgs = IPCArgs())
         #expect(try CLIParser.parse(["automations", "run", "Slack に要約を投稿", "20261024-1400-a1b2"], cwd: cwd) == .invocation(.init(command: .automationsRun, args: IPCArgs(meetingID: "20261024-1400-a1b2", name: "Slack に要約を投稿"), json: false)))
     }
 
+    @Test func parsesDiagnose() throws {
+        #expect(try CLIParser.parse(["diagnose"], cwd: cwd) == .invocation(.init(command: .diagnose, json: false)))
+        #expect(throws: CLIUsageError.self) { try CLIParser.parse(["diagnose", "now"], cwd: cwd) }
+        // The samples and the system log take longer than a query.
+        #expect(CLIInvocation(command: .diagnose).responseTimeoutSeconds == 240)
+        #expect(CLIRenderer.usage.contains("autonote diagnose"))
+        #expect(CLIRenderer.render(.success(1, IPCResult(path: "/d/AutoNote-diagnostics-1.zip")), for: inv(.diagnose)).stdout
+                == "診断データを集めました: /d/AutoNote-diagnostics-1.zip\n")
+    }
+
     // merge takes two or more well-formed meeting ids, in the order given.
     @Test func parsesMerge() throws {
         let ids = ["20261030-1158-a1b2", "20261030-1200-00ff", "20261030-1205-beef"]

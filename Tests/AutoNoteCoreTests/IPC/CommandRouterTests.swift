@@ -18,6 +18,15 @@ import AutoNoteTestSupport
 
     private func req(_ cmd: IPCCommand, _ args: IPCArgs = IPCArgs()) -> IPCRequest { IPCRequest(cmd: cmd, args: args, id: 1) }
 
+    @Test func diagnoseAnswersWithTheBundlesPath() async {
+        let router = CommandRouter(ports: FakePorts().ports, diagnostics: { URL(filePath: "/data/diagnostics/AutoNote-diagnostics-1.zip") })
+        let r = await router.handle(req(.diagnose))
+        #expect(r.ok && r.result?.path == "/data/diagnostics/AutoNote-diagnostics-1.zip")
+        // Without a collector (tests, tools) the command is refused, not ignored.
+        let refused = await self.router(FakePorts()).handle(req(.diagnose))
+        #expect(!refused.ok && refused.error?.code == .failed)
+    }
+
     @Test func statusIdle() async {
         let r = await router(FakePorts()).handle(IPCRequest(cmd: .status, args: IPCArgs(), id: 1))
         #expect(r.ok && r.result?.status?.recorder.state == "idle" && r.result?.status?.queue == [])
