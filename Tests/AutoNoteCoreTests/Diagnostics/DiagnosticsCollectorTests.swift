@@ -12,10 +12,11 @@ import AutoNoteTestSupport
         let unsampleable: Set<String>
         let failing: Set<String>
         let zipWorks: Bool
+        let cutShort: Set<String>
         let ran = Mutex<[[String]]>([])
 
-        init(ps: String, unsampleable: Set<String> = [], failing: Set<String> = [], zipWorks: Bool = true) {
-            self.ps = ps; self.unsampleable = unsampleable; self.failing = failing; self.zipWorks = zipWorks
+        init(ps: String, unsampleable: Set<String> = [], failing: Set<String> = [], zipWorks: Bool = true, cutShort: Set<String> = []) {
+            self.ps = ps; self.unsampleable = unsampleable; self.failing = failing; self.zipWorks = zipWorks; self.cutShort = cutShort
         }
 
         func run(_ argv: [String], output: URL, timeout: Duration) async -> DiagnosticsCommandResult {
@@ -29,6 +30,11 @@ import AutoNoteTestSupport
                 if unsampleable.contains(pid) {
                     put("sample cannot examine process \(pid) because it is owned by another user\n")
                     return DiagnosticsCommandResult(exitCode: 1, seconds: 0.2)
+                }
+                if cutShort.contains(pid) {
+                    put("Sampling process \(pid) for 5 seconds\n")
+                    put("Call graph:\n", URL(filePath: argv[argv.count - 1]))
+                    return DiagnosticsCommandResult(exitCode: 15, timedOut: true, seconds: 30)
                 }
                 put("Sampling process \(pid) for 5 seconds\n")
                 put("Call graph:\n  main  (in zoom.us)  load address /Users/someone/Library/x.dylib\n", URL(filePath: argv[argv.count - 1]))
@@ -59,7 +65,9 @@ import AutoNoteTestSupport
     private func collector(_ dir: URL, runner: FakeRunner, log: String? = "2026-12-08T10:00:00.000+09:00 N [AudioTrace] call AudioDeviceStart -> status=0 in 3.0 ms\n",
                            audioState: @escaping @Sendable () -> [String] = { ["default input: none"] },
                            pending: [AudioTrace.Pending] = [], at date: Date = Date(timeIntervalSince1970: 1_800_000_000), keep: Int = 5,
-                           audioStateTimeout: Duration = .seconds(5)) throws -> DiagnosticsCollector {
+                           audioStateTimeout: Duration = .seconds(5), clients: [Int32] = [],
+                           appStatus: @escaping @Sendable () async -> [String] = { ["recorder: recording"] },
+                           appStatusTimeout: Duration = .seconds(5)) throws -> DiagnosticsCollector {
         var logs: [URL] = []
         if let log {
             let url = dir.appending(path: "audio.log")
@@ -68,8 +76,10 @@ import AutoNoteTestSupport
         }
         let files = logs
         return DiagnosticsCollector(outputDirectory: dir.appending(path: "diagnostics"), logFiles: { files }, runner: runner,
-                                    appStatus: { ["recorder: recording"] }, audioState: audioState, inFlight: { pending },
-                                    machine: { ["machine: Mac16,1"] }, home: "/Users/someone", now: { date }, keep: keep, audioStateTimeout: audioStateTimeout)
+                                    appStatus: appStatus, audioState: { DiagnosticsCollector.AudioState(lines: audioState(), clientPIDs: clients) },
+                                    inFlight: { pending },
+                                    machine: { ["machine: Mac16,1"] }, home: "/Users/someone", now: { date }, keep: keep, audioStateTimeout: audioStateTimeout,
+                                    appStatusTimeout: appStatusTimeout)
     }
 
     /// Unzips what `collect` returned and gives the folder inside.
@@ -96,7 +106,7 @@ import AutoNoteTestSupport
                           "mdm-enrollment.txt", "system-extensions.txt", "top.txt"])
         #expect(text(folder, "autonote-audio.log").contains("call AudioDeviceStart"))
         #expect(text(folder, "autonote-status.txt") == "recorder: recording\n")
-        #expect(text(folder, "autonote-calls-in-flight.txt") == "no call into the audio system is waiting\n")
+        #expect(text(folder, "autonote-calls-in-flight.txt").hasPrefix("no call into the audio system is waiting (of the calls AutoNote times"))
         let summary = text(folder, "summary.txt")
         #expect(summary.contains("sample-zoom.us-4100.txt: ok (5.3 s)"))
         #expect(summary.contains("system-audio-log.txt: ok (1.0 s)"))
@@ -146,14 +156,68 @@ import AutoNoteTestSupport
 
     @Test func anAudioSystemThatDoesNotAnswerDoesNotHoldUpTheRest() async throws {
         let dir = try TemporaryDirectory.make()
-        let started = Date()
-        let zip = try await collector(dir, runner: FakeRunner(ps: Self.ps), audioState: { Thread.sleep(forTimeInterval: 3); return ["late"] },
+        // The read stays stuck until the bundle is made: that the bundle is made at all is the point.
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let zip = try await collector(dir, runner: FakeRunner(ps: Self.ps), audioState: { release.wait(); return ["late"] },
                                       audioStateTimeout: .milliseconds(100)).collect()
-        #expect(Date().timeIntervalSince(started) < 2.5)
         let folder = try await open(zip)
         #expect(text(folder, "audio-state.txt") == "the audio system did not answer in time\n")
         #expect(text(folder, "summary.txt").contains("audio-state.txt: TIMED OUT (the audio server did not answer)"))
         #expect(text(folder, "summary.txt").contains("sample-zoom.us-4100.txt: ok"))
+        #expect(text(folder, "summary.txt").contains("other apps running audio: unknown"))
+    }
+
+    @Test func aRecorderThatDoesNotAnswerDoesNotHoldUpTheRest() async throws {
+        let dir = try TemporaryDirectory.make()
+        let (stuck, release) = AsyncStream<Void>.makeStream()
+        defer { release.finish() }
+        let zip = try await collector(dir, runner: FakeRunner(ps: Self.ps), appStatus: { for await _ in stuck {}; return ["late"] },
+                                      appStatusTimeout: .milliseconds(100)).collect()
+        let folder = try await open(zip)
+        #expect(text(folder, "autonote-status.txt") == "AutoNote did not answer in time\n")
+        #expect(text(folder, "summary.txt").contains("autonote-status.txt: TIMED OUT"))
+        #expect(text(folder, "summary.txt").contains("sample-zoom.us-4100.txt: ok"))
+    }
+
+    @Test func aMeetingAppThatIsNotZoomIsSampledWhenItRunsAudio() async throws {
+        let dir = try TemporaryDirectory.make()
+        let ps = Self.ps + " 7000 /Applications/Microsoft Teams.app/Contents/MacOS/MSTeams\n  411 /usr/sbin/Core Audio Driver (ZoomAudioDevice.driver)\n"
+        let runner = FakeRunner(ps: ps, unsampleable: ["411"])
+        // 4100 is Zoom (sampled anyway), 7000 is Teams; Chrome (6000) has no audio open.
+        let folder = try await open(try await collector(dir, runner: runner, clients: [4100, 7000]).collect())
+        let sampled = Set(runner.ran.withLock { $0.filter { $0[0] == "/usr/bin/sample" }.map { $0[1] } })
+        #expect(sampled == ["4100", "312", "5200", "4107", "7000", "411"])
+        let summary = text(folder, "summary.txt")
+        #expect(summary.contains("other apps running audio, sampled too: 1 "))
+        #expect(summary.contains("sample-MSTeams-7000.txt: ok"))
+        #expect(summary.contains("sample-Core_Audio_Driver__ZoomAudioDevice.driver_-411.txt: NOT TAKEN, FAILED (exit 1)"))
+        #expect(summary.contains("sampling it needs an administrator"))
+    }
+
+    @Test func theLimitCutsHelpersBeforeTheAppsThatMatter() {
+        let helpers = (0..<10).map { DiagnosticsCollector.RunningProcess(pid: 100 + Int32($0), path: "/Applications/zoom.us.app/Contents/Frameworks/h\($0)") }
+        let all = helpers + DiagnosticsCollector.parseProcesses(Self.ps) + [DiagnosticsCollector.RunningProcess(pid: 7000, path: "/Applications/Teams.app/Contents/MacOS/MSTeams")]
+        let picked = DiagnosticsCollector.sampleTargets(all, audioClients: [7000]).map(\.pid)
+        #expect(Array(picked.prefix(4)) == [4100, 312, 5200, 7000])
+        #expect(picked.count == 8)
+    }
+
+    @Test func aSampleThatWasCutShortIsNotCalledOk() async throws {
+        let dir = try TemporaryDirectory.make()
+        let folder = try await open(try await collector(dir, runner: FakeRunner(ps: Self.ps, cutShort: ["5200"])).collect())
+        #expect(text(folder, "summary.txt").contains("sample-AutoNoteApp-5200.txt: PARTIAL, TIMED OUT after 30 s; see sample-AutoNoteApp-5200.output.txt"))
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: "sample-AutoNoteApp-5200.txt").path))
+    }
+
+    @Test func theClientsOfASnapshotLeaveOutApplesAndAutoNote() {
+        let snap = AudioStateSnapshot(devices: [], processes: [
+            .init(pid: 10, bundleID: "us.zoom.xos", runningInput: true, runningOutput: true),
+            .init(pid: 11, bundleID: "com.apple.controlcenter", runningInput: true, runningOutput: false),
+            .init(pid: 12, bundleID: "com.microsoft.teams2", runningInput: false, runningOutput: false),
+            .init(pid: 13, bundleID: "com.yutaokoshi.autonote", runningInput: true, runningOutput: false),
+        ], defaultInput: nil, defaultOutput: nil)
+        #expect(DiagnosticsCollector.AudioState(snap, ownPID: 13).clientPIDs == [10])
     }
 
     @Test func twoRequestsInTheSameSecondGetAFolderEach() async throws {

@@ -80,13 +80,27 @@ public struct DiagnosticsCollector: Sendable {
         public var name: String { path.split(separator: "/").last.map(String.init) ?? path }
     }
 
+    /// A read of the audio system: its lines, and the processes that run audio now and are neither Apple's nor
+    /// AutoNote (the meeting app is one of them, whichever it is).
+    public struct AudioState: Sendable, Equatable {
+        public var lines: [String]
+        public var clientPIDs: [Int32]
+
+        public init(lines: [String], clientPIDs: [Int32] = []) { self.lines = lines; self.clientPIDs = clientPIDs }
+
+        public init(_ snapshot: AudioStateSnapshot, ownPID: Int32 = ProcessInfo.processInfo.processIdentifier) {
+            lines = snapshot.lines()
+            clientPIDs = snapshot.processes.filter { $0.isRunning && !$0.bundleID.hasPrefix("com.apple.") && $0.pid != ownPID }.map(\.pid)
+        }
+    }
+
     public static let folderPrefix = "AutoNote-diagnostics-"
 
     private let outputDirectory: URL
     private let logFiles: @Sendable () -> [URL]
     private let runner: any DiagnosticsCommandRunning
     private let appStatus: @Sendable () async -> [String]
-    private let audioState: @Sendable () -> [String]
+    private let audioState: @Sendable () -> AudioState
     private let inFlight: @Sendable () -> [AudioTrace.Pending]
     private let machine: @Sendable () -> [String]
     private let home: String
@@ -94,21 +108,24 @@ public struct DiagnosticsCollector: Sendable {
     private let sampleSeconds: Int
     private let keep: Int
     private let audioStateTimeout: Duration
+    private let appStatusTimeout: Duration
 
     /// `outputDirectory`: where the zips go; the newest `keep` stay. `appStatus`: what AutoNote is doing now (no
-    /// meeting content). `audioState`: a read of the audio system; it is given 5 s.
+    /// meeting content); it is given 5 s. `audioState`: a read of the audio system; it is given 5 s.
     public init(outputDirectory: URL,
                 logFiles: @escaping @Sendable () -> [URL] = { AudioLog.file?.files() ?? [] },
                 runner: any DiagnosticsCommandRunning = ProcessCommandRunner(),
                 appStatus: @escaping @Sendable () async -> [String] = { [] },
-                audioState: @escaping @Sendable () -> [String] = { AudioStateSnapshot.capture().lines() },
+                audioState: @escaping @Sendable () -> AudioState = { AudioState(AudioStateSnapshot.capture()) },
                 inFlight: @escaping @Sendable () -> [AudioTrace.Pending] = { AudioTrace.shared.inFlight() },
                 machine: @escaping @Sendable () -> [String] = { MachineReport.lines() },
                 home: String = NSHomeDirectory(), now: @escaping @Sendable () -> Date = { Date() },
-                sampleSeconds: Int = 5, keep: Int = 5, audioStateTimeout: Duration = .seconds(5)) {
+                sampleSeconds: Int = 5, keep: Int = 5, audioStateTimeout: Duration = .seconds(5),
+                appStatusTimeout: Duration = .seconds(5)) {
         self.outputDirectory = outputDirectory; self.logFiles = logFiles; self.runner = runner; self.appStatus = appStatus
         self.audioState = audioState; self.inFlight = inFlight; self.machine = machine; self.home = home; self.now = now
         self.sampleSeconds = sampleSeconds; self.keep = max(1, keep); self.audioStateTimeout = audioStateTimeout
+        self.appStatusTimeout = appStatusTimeout
     }
 
     // MARK: - What is gathered
@@ -138,21 +155,29 @@ public struct DiagnosticsCollector: Sendable {
     static let logCategories = ["App", "AudioTrace", "AudioRoute", "AudioHealth", "ProcessTapSource", "MicrophoneSource",
                                 "RecordingSession", "RecordingControl", "devices", "DeviceMonitor", "HotKeyCenter", "SocketServer"]
 
-    /// Whose threads are sampled: Zoom and its helpers, the audio server, AutoNote itself. At most `limit`.
-    static func sampleTargets(_ processes: [RunningProcess], limit: Int = 8) -> [RunningProcess] {
+    /// Whose threads are sampled: Zoom and its helpers, the audio server and the audio drivers it hosts, AutoNote
+    /// itself, and every other app that runs audio now (`audioClients`: a meeting app that is not Zoom). At most `limit`.
+    static func sampleTargets(_ processes: [RunningProcess], audioClients: [Int32] = [], limit: Int = 8) -> [RunningProcess] {
+        let clients = Set(audioClients)
         let wanted = processes.filter { p in
-            p.path.contains("/zoom.us.app/") || p.name == "coreaudiod" || p.name == "AutoNoteApp"
+            p.path.contains("/zoom.us.app/") || p.name == "coreaudiod" || p.name == "AutoNoteApp" || isAudioDriverHost(p)
+                || clients.contains(p.pid)
         }
         // Zoom's main process first: it is the one that must not be cut by the limit.
-        return Array(wanted.sorted { rank($0) < rank($1) }.prefix(limit))
+        return Array(wanted.sorted { (rank($0, clients), $0.pid) < (rank($1, clients), $1.pid) }.prefix(limit))
     }
 
-    private static func rank(_ p: RunningProcess) -> Int {
+    /// `Core Audio Driver (ZoomAudioDevice.driver)`: a virtual device's driver, run by the system's audio user.
+    static func isAudioDriverHost(_ p: RunningProcess) -> Bool { p.name.hasPrefix("Core Audio Driver (") }
+
+    static func needsAdministrator(_ p: RunningProcess) -> Bool { p.name == "coreaudiod" || isAudioDriverHost(p) }
+
+    private static func rank(_ p: RunningProcess, _ clients: Set<Int32>) -> Int {
         switch p.name {
         case "zoom.us": 0
         case "coreaudiod": 1
         case "AutoNoteApp": 2
-        default: 3
+        default: clients.contains(p.pid) ? 3 : isAudioDriverHost(p) ? 5 : 4
         }
     }
 
@@ -170,14 +195,14 @@ public struct DiagnosticsCollector: Sendable {
         }
     }
 
-    func steps(processes: [RunningProcess], folder: URL) -> [Step] {
-        var steps = Self.sampleTargets(processes).map { p in
+    func steps(processes: [RunningProcess], audioClients: [Int32] = [], folder: URL) -> [Step] {
+        var steps = Self.sampleTargets(processes, audioClients: audioClients).map { p in
             let report = "sample-\(Self.fileSafe(p.name))-\(p.pid).txt"
             return Step(file: "sample-\(Self.fileSafe(p.name))-\(p.pid).output.txt",
                         argv: ["/usr/bin/sample", String(p.pid), String(sampleSeconds), String(Self.sampleIntervalMilliseconds), "-mayDie", "-file",
                                folder.appending(path: report).path],
                         timeout: .seconds(sampleSeconds + 25), report: report,
-                        note: p.name == "coreaudiod" ? "the audio server belongs to the system; sampling it needs an administrator" : "")
+                        note: Self.needsAdministrator(p) ? "the audio server belongs to the system; sampling it needs an administrator" : "")
         }
         steps += [
             Step(file: "system-audio-log.txt",
@@ -209,9 +234,12 @@ public struct DiagnosticsCollector: Sendable {
 
         // What AutoNote knows, first: quick, and still there if a command below takes its whole time.
         write(machine(), to: folder.appending(path: "machine.txt"))
-        write(await appStatus(), to: folder.appending(path: "autonote-status.txt"))
+        // Given a time like every other step: this runs while something hangs, and it asks the recorder.
+        let status = await Self.within(appStatusTimeout, appStatus)
+        write(status ?? ["AutoNote did not answer in time"], to: folder.appending(path: "autonote-status.txt"))
+        if status == nil { summary.append("autonote-status.txt: TIMED OUT (AutoNote's recorder did not answer)") }
         let pending = inFlight()
-        write(pending.isEmpty ? ["no call into the audio system is waiting"]
+        write(pending.isEmpty ? ["no call into the audio system is waiting (of the calls AutoNote times; see the call lines in autonote-audio.log)"]
                               : pending.map { "\($0.name)\($0.detail.isEmpty ? "" : " [\($0.detail)]") waiting for \(String(format: "%.1f", $0.seconds)) s" },
               to: folder.appending(path: "autonote-calls-in-flight.txt"))
         summary.append("AutoNote calls into the audio system waiting now: \(pending.count)")
@@ -219,7 +247,7 @@ public struct DiagnosticsCollector: Sendable {
         let audioState = self.audioState
         let stateStarted = Date()
         let state = await DispatchQueue.global(qos: .userInitiated).runAwaiting(timeout: audioStateTimeout, { audioState() }, abandoned: { _ in })
-        write(state ?? ["the audio system did not answer in time"], to: folder.appending(path: "audio-state.txt"))
+        write(state?.lines ?? ["the audio system did not answer in time"], to: folder.appending(path: "audio-state.txt"))
         summary.append("audio-state.txt: " + (state == nil ? "TIMED OUT (the audio server did not answer)"
                                                            : "ok (\(String(format: "%.2f", Date().timeIntervalSince(stateStarted))) s)"))
 
@@ -235,8 +263,11 @@ public struct DiagnosticsCollector: Sendable {
         summary.append("processes.txt: \(Self.describe(ps))")
         let processes = Self.parseProcesses((try? String(contentsOf: processList, encoding: .utf8)) ?? "")
         if !processes.contains(where: { $0.name == "zoom.us" }) { summary.append("zoom.us is not running: no sample of it") }
+        let clients = (state?.clientPIDs ?? []).filter { pid in !processes.contains { $0.pid == pid && $0.path.contains("/zoom.us.app/") } }
+        summary.append(state == nil ? "other apps running audio: unknown (the audio server did not answer), so only Zoom, the audio server and AutoNote are sampled"
+                                    : "other apps running audio, sampled too: \(clients.count) (an app that hangs without audio open is not sampled, unless it is Zoom)")
 
-        let steps = steps(processes: processes, folder: folder)
+        let steps = steps(processes: processes, audioClients: clients, folder: folder)
         let runner = self.runner
         let results = await withTaskGroup(of: (Int, DiagnosticsCommandResult).self) { group in
             for (index, step) in steps.enumerated() {
@@ -251,9 +282,16 @@ public struct DiagnosticsCollector: Sendable {
             let output = folder.appending(path: step.file)
             if let report = step.report {
                 let made = fm.fileExists(atPath: folder.appending(path: report).path)
-                summary.append("\(report): " + (made ? "ok (\(String(format: "%.1f", result.seconds)) s)"
-                                                    : "NOT TAKEN, \(Self.describe(result)); see \(step.file)\(step.note.isEmpty ? "" : " (\(step.note))")"))
-                if made { try? fm.removeItem(at: output) }
+                let note = step.note.isEmpty ? "" : " (\(step.note))"
+                if made && result.succeeded {
+                    summary.append("\(report): ok (\(String(format: "%.1f", result.seconds)) s)")
+                    try? fm.removeItem(at: output)
+                } else if made {
+                    // `sample` was ended, or ended badly, after it wrote something: the report may be cut short.
+                    summary.append("\(report): PARTIAL, \(Self.describe(result)); see \(step.file)\(note)")
+                } else {
+                    summary.append("\(report): NOT TAKEN, \(Self.describe(result)); see \(step.file)\(note)")
+                }
             } else {
                 summary.append("\(step.file): \(Self.describe(result))\(result.succeeded || step.note.isEmpty ? "" : " (\(step.note))")")
             }
@@ -279,6 +317,19 @@ public struct DiagnosticsCollector: Sendable {
     }
 
     // MARK: - Pieces
+
+    /// `body`'s value, or nil when it has not come back after `timeout` (it is left running: it cannot be stopped).
+    static func within<T: Sendable>(_ timeout: Duration, _ body: @escaping @Sendable () async -> T) async -> T? {
+        let resumed = Mutex(false)
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let finish: @Sendable (T?) -> Void = { value in
+                let first = resumed.withLock { done -> Bool in defer { done = true }; return !done }
+                if first { continuation.resume(returning: value) }
+            }
+            Task { finish(await body()) }
+            Task { try? await Task.sleep(for: timeout); finish(nil) }
+        }
+    }
 
     private func write(_ lines: [String], to url: URL) {
         try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
@@ -342,7 +393,9 @@ public struct DiagnosticsCollector: Sendable {
         "- autonote-calls-in-flight.txt: 集めた時点で、戻ってきていない AutoNote の呼び出し",
         "- autonote-status.txt: 集めた時点の AutoNote の状態",
         "- audio-state.txt: 音声デバイスの一覧、既定の入出力、音声を開いているアプリ",
-        "- sample-*.txt: Zoom・coreaudiod・AutoNote の各スレッドが、どこで待っていたか（5 秒ぶん、10 ミリ秒ごと）",
+        "- autonote-audio.older.log: その前の記録（ログが 2 MB を超えて切り替わったあとにだけある）",
+        "- sample-*.txt: Zoom・coreaudiod・AutoNote と、音声を使っているほかのアプリの各スレッドが、どこで待っていたか（5 秒ぶん、10 ミリ秒ごと）",
+        "- sample-*.output.txt: sample が取れなかった・途中で切れたときに、sample コマンドが出した文言",
         "- top.txt: CPU とメモリを使っているプロセス。表が 2 つあり、CPU の値が正しいのは 2 つ目",
         "- system-audio-log.txt: macOS の音声まわりのログ（直近 15 分）",
         "- machine.txt、system-profiler-audio.txt、mdm-enrollment.txt、system-extensions.txt、processes.txt: 機種・macOS・入っている音声ドライバ・動いているプロセス",
@@ -355,6 +408,12 @@ public struct DiagnosticsCollector: Sendable {
         "",
         "入っているが、気にする人がいるかもしれないもの",
         "- 音声デバイスの名前（「◯◯の AirPods」のように持ち主の名前が付いていることがあります）",
-        "- 動いているアプリの名前",
+        "- 動いているプログラムの場所（processes.txt。アプリの名前と、ホームの下にあるものはフォルダ名も入ります）",
+        "- 入れている管理・セキュリティソフトや VPN の名前（machine.txt、system-extensions.txt）",
+        "- MDM に登録された Mac では、その登録先（mdm-enrollment.txt。勤務先や管理の業者が分かることがあります）",
+        "",
+        "書き換えてあるもの",
+        "- ホームフォルダのパスは ~ に置き換えてあります（アカウント名が入るため）",
+        "- Bluetooth のアドレスは xx-xx-xx-xx-xx-xx に置き換えてあります",
     ]
 }

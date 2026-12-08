@@ -53,6 +53,8 @@ final class AppShell {
         }
     }
 
+    private static let audioLog = AudioLog(category: "App")
+
     /// Gathers the diagnostics bundle and shows it in Finder. Nothing here stops or changes the recording.
     func collectDiagnostics() {
         guard let env, !isCollectingDiagnostics else { return }
@@ -61,12 +63,15 @@ final class AppShell {
             defer { isCollectingDiagnostics = false }
             do {
                 let bundle = try await env.diagnostics.collect()
-                logger.notice("diagnostics collected")
+                Self.audioLog.notice("diagnostics shown in Finder")
                 NSWorkspace.shared.activateFileViewerSelecting([bundle])
             } catch {
-                logger.error("diagnostics failed: \(String(describing: error), privacy: .public)")
-                // The folder still holds the audio log, which is the first thing to send.
-                NSWorkspace.shared.open(env.paths.logsDirectory)
+                // Into the audio log: it is what is sent when there is no bundle.
+                Self.audioLog.error("diagnostics failed: \(String(describing: error), privacy: .public)")
+                AudioLog.file?.flush()
+                // The audio log's files and nothing else: the folder they are in also holds what automations printed.
+                let files = AudioLog.file?.files() ?? []
+                if files.isEmpty { NSWorkspace.shared.open(env.paths.logsDirectory) } else { NSWorkspace.shared.activateFileViewerSelecting(files) }
             }
         }
     }

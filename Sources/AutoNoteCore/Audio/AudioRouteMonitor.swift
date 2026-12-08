@@ -71,6 +71,7 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
     private var active = false
     private let pollInterval: Double
     private let capture: @Sendable () -> AudioStateSnapshot
+    private let log: @Sendable (String) -> Void
     private let pollQueue = DispatchQueue(label: "com.yutaokoshi.autonote.audioroute.poll", qos: .utility)
     /// Everything the looks share with `start` and `stop`. `generation` changes at every start and stop, so a look
     /// that comes back after its recording ended writes nothing.
@@ -84,9 +85,12 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
 
     /// `pollInterval`: seconds between two looks at the audio state; 0 = never look (the listeners alone).
     /// `capture`: the read of the audio state (tests pass their own).
-    public init(pollInterval: Double = 2, capture: @escaping @Sendable () -> AudioStateSnapshot = { AudioStateSnapshot.capture() }) {
+    /// `log`: where the state and its changes are written (the diagnostics file).
+    public init(pollInterval: Double = 2, capture: @escaping @Sendable () -> AudioStateSnapshot = { AudioStateSnapshot.capture() },
+                log: (@Sendable (String) -> Void)? = nil) {
         self.pollInterval = pollInterval
         self.capture = capture
+        self.log = log ?? { line in AudioRoute.logger.fileOnly(line) }
     }
 
     deinit {
@@ -99,7 +103,7 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
             guard !active else { return false }
             active = true
             self.label = label
-            AudioRoute.logger.notice("\(label, privacy: .public): route at recording start \(AudioRoute.describeDefaults(), privacy: .public)")
+            AudioRoute.logger.notice("\(label, privacy: .public): route at recording start \(Self.route(), privacy: .public)")
             for selector in [kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice] {
                 let which = selector == kAudioHardwarePropertyDefaultInputDevice ? "input" : "output"
                 if let l = add(AudioObjectID(kAudioObjectSystemObject), selector, { [weak self] in
@@ -124,11 +128,14 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
             active = false
             for l in systemListeners + rateListeners { Self.remove(l, queue) }
             systemListeners = []; rateListeners = []
-            AudioRoute.logger.notice("\(self.label, privacy: .public): route at recording end \(AudioRoute.describeDefaults(), privacy: .public)")
+            AudioRoute.logger.notice("\(self.label, privacy: .public): route at recording end \(Self.route(), privacy: .public)")
         }
     }
 
-    // MARK: - On `queue`
+    /// The route line, timed: `start` and `stop` run on the recording's own actor and wait for it.
+    private static func route() -> String {
+        AudioTrace.shared.call("read default devices", quiet: true) { AudioRoute.describeDefaults() }
+    }
 
     // MARK: - On `pollQueue`
 
@@ -166,10 +173,10 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
         }
         guard let last else { return }
         if let last {
-            for change in state.changes(since: last) { AudioRoute.logger.fileOnly("\(label): \(change)") }
+            for change in state.changes(since: last) { log("\(label): \(change)") }
         } else {
-            AudioRoute.logger.fileOnly("\(label): audio state at recording start")
-            for line in state.lines() { AudioRoute.logger.fileOnly("  " + line) }
+            log("\(label): audio state at recording start")
+            for line in state.lines() { log("  " + line) }
         }
     }
 
@@ -178,13 +185,13 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
 
     private func defaultChanged(_ which: String) {
         guard active else { return }
-        AudioRoute.logger.notice("\(self.label, privacy: .public): default \(which, privacy: .public) changed \(AudioRoute.describeDefaults(), privacy: .public)")
+        AudioRoute.logger.notice("\(self.label, privacy: .public): default \(which, privacy: .public) changed \(Self.route(), privacy: .public)")
         attachRateListeners()
     }
 
     private func rateChanged(_ which: String) {
         guard active else { return }
-        AudioRoute.logger.notice("\(self.label, privacy: .public): \(which, privacy: .public) nominal sample rate changed \(AudioRoute.describeDefaults(), privacy: .public)")
+        AudioRoute.logger.notice("\(self.label, privacy: .public): \(which, privacy: .public) nominal sample rate changed \(Self.route(), privacy: .public)")
     }
 
     private func attachRateListeners() {
@@ -203,7 +210,10 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
     private func add(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ body: @escaping () -> Void) -> Listener? {
         var address = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         let block: AudioObjectPropertyListenerBlock = { _, _ in body() }
-        let status = AudioObjectAddPropertyListenerBlock(object, &address, queue, block)
+        let queue = self.queue
+        let status = AudioTrace.shared.call("AudioObjectAddPropertyListenerBlock", "route #\(object) \(AudioTrace.fourCharacters(OSStatus(bitPattern: selector)))", quiet: true) {
+            AudioObjectAddPropertyListenerBlock(object, &address, queue, block)
+        }
         guard status == noErr else {
             AudioRoute.logger.error("route listener not added (status \(status, privacy: .public))")
             return nil
@@ -213,6 +223,9 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
 
     private static func remove(_ l: Listener, _ queue: DispatchQueue) {
         var address = l.address
-        _ = AudioObjectRemovePropertyListenerBlock(l.object, &address, queue, l.block)   // gone already = nothing to do
+        // Not a failure when the status is not 0: the listener was gone already (its device went away).
+        _ = AudioTrace.shared.call("AudioObjectRemovePropertyListenerBlock", "route #\(l.object)", quiet: true) {
+            AudioObjectRemovePropertyListenerBlock(l.object, &address, queue, l.block) == noErr
+        }
     }
 }

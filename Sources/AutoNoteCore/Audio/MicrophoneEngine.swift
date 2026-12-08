@@ -13,7 +13,7 @@ public struct AVMicrophonePermission: MicrophonePermissionChecking {
     public init() {}
 
     public func status() -> MicrophonePermissionStatus {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        switch AudioTrace.shared.call("AVCaptureDevice.authorizationStatus", "audio", quiet: true, { AVCaptureDevice.authorizationStatus(for: .audio) }) {
         case .authorized: .authorized
         case .notDetermined: .notDetermined
         case .restricted: .restricted
@@ -125,12 +125,13 @@ public final class AVMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {  
     /// installTap → prepare → start.
     public func start(writingTo ring: AudioRingBuffer) throws {
         guard let engine, let format else { throw AudioSourceError.unsupportedFormat }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.makeTapBlock(ring: ring))
+        let block = Self.makeTapBlock(ring: ring)
+        AudioTrace.shared.call("AVAudioInputNode.installTap", "microphone") { engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format, block: block) }
         AudioTrace.shared.call("AVAudioEngine.prepare", "microphone") { engine.prepare() }
         do {
             try AudioTrace.shared.call("AVAudioEngine.start", "microphone") { try engine.start() }
         } catch {
-            engine.inputNode.removeTap(onBus: 0)
+            AudioTrace.shared.call("AVAudioInputNode.removeTap", "microphone") { engine.inputNode.removeTap(onBus: 0) }
             throw AudioSourceError.coreAudio(call: "AVAudioEngine.start", status: OSStatus(truncatingIfNeeded: (error as NSError).code))
         }
     }
@@ -139,7 +140,7 @@ public final class AVMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {  
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
+        AudioTrace.shared.call("AVAudioInputNode.removeTap", "microphone") { engine.inputNode.removeTap(onBus: 0) }
         AudioTrace.shared.call("AVAudioEngine.stop", "microphone") { engine.stop() }
         self.engine = nil
         self.format = nil

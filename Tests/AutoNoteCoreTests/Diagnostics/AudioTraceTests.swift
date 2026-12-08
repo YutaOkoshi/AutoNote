@@ -18,7 +18,11 @@ import Testing
         }
 
         func advance(_ seconds: Double) { clock.withLock { $0 += UInt64(seconds * 1e9) } }
-        func fire(after mark: Double) { for t in timers.withLock({ $0 }) where t.after == mark { t.body() } }
+        /// Runs the timers that wait now (what they schedule waits for the next tick).
+        func tick() {
+            let due = timers.withLock { t in defer { t = [] }; return t }
+            for t in due { t.body() }
+        }
         var texts: [String] { lines.withLock { $0.map(\.text) } }
     }
 
@@ -69,8 +73,10 @@ import Testing
         let trace = bench.make()
         trace.call("AudioDeviceStop", "microphone #55") {
             #expect(trace.inFlight().map(\.name) == ["AudioDeviceStop"])
-            bench.advance(2); bench.fire(after: 2)
-            bench.advance(8); bench.fire(after: 10)
+            bench.advance(1); bench.tick()             // 1 s: no mark passed yet
+            bench.advance(1); bench.tick()
+            bench.advance(1); bench.tick()             // 3 s: the 2 s mark is written once only
+            bench.advance(7); bench.tick()
             #expect(trace.inFlight().first?.seconds == 10)
         }
         #expect(bench.texts == [
@@ -84,8 +90,21 @@ import Testing
     @Test func aTimerThatFiresAfterTheCallReturnedSaysNothing() {
         let bench = Bench()
         bench.make().call("AudioDeviceStart") { bench.advance(0.01) }
-        bench.advance(5); bench.fire(after: 2); bench.fire(after: 10)
+        bench.advance(5); bench.tick()
         #expect(bench.texts == ["call AudioDeviceStart -> ok in 10.0 ms"])
+        // And with no call under way, nothing is left scheduled.
+        #expect(bench.timers.withLock { $0.isEmpty })
+    }
+
+    @Test func manyCallsShareOneTimer() {
+        let bench = Bench()
+        let trace = bench.make()
+        for _ in 0..<50 { trace.call("AudioObjectGetPropertyData", quiet: true) {} }
+        #expect(bench.timers.withLock { $0.count } == 1)
+        bench.tick()
+        #expect(bench.timers.withLock { $0.isEmpty })
+        trace.call("AudioObjectGetPropertyData", quiet: true) {}
+        #expect(bench.timers.withLock { $0.count } == 1)   // armed again by the next call
     }
 
     @Test func aThrownErrorIsWrittenAndPassedOn() {

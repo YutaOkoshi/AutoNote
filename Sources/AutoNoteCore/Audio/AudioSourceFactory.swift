@@ -37,7 +37,7 @@ public struct LiveAudioSourceFactory: AudioSourceFactory {
     }
 
     public func inputDevice(uid: String?) -> DeviceRef? {
-        CoreAudioDeviceLookup().deviceRef(forUID: uid)
+        AudioTrace.shared.call("look up input device", uid == nil ? "default" : "by uid", quiet: true) { CoreAudioDeviceLookup().deviceRef(forUID: uid) }
     }
 
     public func makeRouteMonitor() -> (any AudioRouteMonitoring)? { CoreAudioRouteMonitor() }
