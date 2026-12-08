@@ -23,7 +23,7 @@ import AutoNoteTestSupport
             ran.withLock { $0.append(argv) }
             func put(_ text: String, _ url: URL = output) { try? Data(text.utf8).write(to: url) }
             switch argv[0] {
-            case "/bin/ps":
+            case "/bin/ps" where argv[2] == "pid=,comm=":
                 put(ps); return DiagnosticsCommandResult(exitCode: 0, seconds: 0.1)
             case "/usr/bin/sample":
                 let pid = argv[1]
@@ -103,7 +103,7 @@ import AutoNoteTestSupport
         #expect(names == ["README.txt", "summary.txt", "machine.txt", "autonote-status.txt", "autonote-calls-in-flight.txt", "audio-state.txt",
                           "autonote-audio.log", "processes.txt", "sample-zoom.us-4100.txt", "sample-coreaudiod-312.txt",
                           "sample-AutoNoteApp-5200.txt", "sample-aomhost-4107.txt", "system-audio-log.txt", "system-profiler-audio.txt",
-                          "mdm-enrollment.txt", "system-extensions.txt", "top.txt"])
+                          "mdm-enrollment.txt", "system-extensions.txt", "top.txt", "process-start-times.txt"])
         #expect(text(folder, "autonote-audio.log").contains("call AudioDeviceStart"))
         #expect(text(folder, "autonote-status.txt") == "recorder: recording\n")
         #expect(text(folder, "autonote-calls-in-flight.txt").hasPrefix("no call into the audio system is waiting (of the calls AutoNote times"))
@@ -128,9 +128,11 @@ import AutoNoteTestSupport
         let dir = try TemporaryDirectory.make()
         let runner = FakeRunner(ps: Self.ps)
         _ = try await collector(dir, runner: runner).collect()
-        let ps = try #require(runner.ran.withLock { $0.first { $0[0] == "/bin/ps" } })
+        let ps = try #require(runner.ran.withLock { $0.first { $0[0] == "/bin/ps" && $0[2] == "pid=,comm=" } })
         // `comm` is the executable; `args` / `command` would carry a meeting link.
         #expect(ps == ["/bin/ps", "-axo", "pid=,comm="])
+        // The start times come from a second `ps`, again without arguments.
+        #expect(runner.ran.withLock { $0.contains(["/bin/ps", "-axo", "pid=,lstart=,comm="]) })
         let samples = runner.ran.withLock { $0.filter { $0[0] == "/usr/bin/sample" } }
         #expect(Set(samples.map { $0[1] }) == ["4100", "312", "5200", "4107"])
         // Five seconds, a look every 10 ms (not the default 1 ms: AutoNote is recording while it is sampled).

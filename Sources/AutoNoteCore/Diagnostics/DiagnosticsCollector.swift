@@ -208,6 +208,8 @@ public struct DiagnosticsCollector: Sendable {
             Step(file: "system-audio-log.txt",
                  argv: ["/usr/bin/log", "show", "--last", "15m", "--style", "compact", "--predicate", Self.logPredicate],
                  timeout: .seconds(90), note: "a standard (non-administrator) user cannot read the system log"),
+            // When each process was started (no arguments here either): which of Zoom and AutoNote came first.
+            Step(file: "process-start-times.txt", argv: ["/bin/ps", "-axo", "pid=,lstart=,comm="], timeout: .seconds(15)),
             Step(file: "system-profiler-audio.txt", argv: ["/usr/sbin/system_profiler", "SPAudioDataType"], timeout: .seconds(30)),
             Step(file: "mdm-enrollment.txt", argv: ["/usr/bin/profiles", "status", "-type", "enrollment"], timeout: .seconds(20)),
             Step(file: "system-extensions.txt", argv: ["/usr/bin/systemextensionsctl", "list"], timeout: .seconds(20)),
@@ -385,7 +387,7 @@ public struct DiagnosticsCollector: Sendable {
     }
 
     static let readme = [
-        "AutoNote の診断データです。AutoNote の録音中にほかのアプリ（Zoom など）が止まる原因を調べるために集めました。",
+        "AutoNote の診断データです。AutoNote を動かしていると会議アプリ（Zoom など）に入れない・止まる原因を調べるために集めました。",
         "",
         "入っているもの",
         "- summary.txt: 何が取れて、何が取れなかったか",
@@ -399,6 +401,7 @@ public struct DiagnosticsCollector: Sendable {
         "- top.txt: CPU とメモリを使っているプロセス。表が 2 つあり、CPU の値が正しいのは 2 つ目",
         "- system-audio-log.txt: macOS の音声まわりのログ（直近 15 分）",
         "- machine.txt、system-profiler-audio.txt、mdm-enrollment.txt、system-extensions.txt、processes.txt: 機種・macOS・入っている音声ドライバ・動いているプロセス",
+        "- process-start-times.txt: 各プロセスが起動した時刻（会議アプリと AutoNote のどちらが先に動いていたか）",
         "",
         "時刻はどれも、この Mac の現地時刻です。autonote-audio.log の行の時刻は、呼び出しが戻った時刻（STUCK の行は、それを書いた時刻）です。",
         "",

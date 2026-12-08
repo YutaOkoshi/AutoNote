@@ -299,6 +299,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func resetQuitReason() { quitReason = .user }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // When AutoNote was quit, against when a meeting app got unstuck: read from the log, not from memory.
+        AudioLog(category: "App").notice("AutoNote quitting")
+        AudioLog.file?.flush()
         // First: the quit is certain now, so an update's helper may start (it waits for this process to exit).
         env?.updater.launchPendingHelper()
         liveSummaryTask?.cancel()
