@@ -93,6 +93,7 @@ public struct DiagnosticsCollector: Sendable {
     private let now: @Sendable () -> Date
     private let sampleSeconds: Int
     private let keep: Int
+    private let audioStateTimeout: Duration
 
     /// `outputDirectory`: where the zips go; the newest `keep` stay. `appStatus`: what AutoNote is doing now (no
     /// meeting content). `audioState`: a read of the audio system; it is given 5 s.
@@ -104,10 +105,10 @@ public struct DiagnosticsCollector: Sendable {
                 inFlight: @escaping @Sendable () -> [AudioTrace.Pending] = { AudioTrace.shared.inFlight() },
                 machine: @escaping @Sendable () -> [String] = { MachineReport.lines() },
                 home: String = NSHomeDirectory(), now: @escaping @Sendable () -> Date = { Date() },
-                sampleSeconds: Int = 5, keep: Int = 5) {
+                sampleSeconds: Int = 5, keep: Int = 5, audioStateTimeout: Duration = .seconds(5)) {
         self.outputDirectory = outputDirectory; self.logFiles = logFiles; self.runner = runner; self.appStatus = appStatus
         self.audioState = audioState; self.inFlight = inFlight; self.machine = machine; self.home = home; self.now = now
-        self.sampleSeconds = sampleSeconds; self.keep = max(1, keep)
+        self.sampleSeconds = sampleSeconds; self.keep = max(1, keep); self.audioStateTimeout = audioStateTimeout
     }
 
     // MARK: - What is gathered
@@ -155,6 +156,10 @@ public struct DiagnosticsCollector: Sendable {
         }
     }
 
+    /// `sample` suspends the process each time it looks. Every 10 ms, not its default of 1 ms: one of the processes
+    /// is AutoNote, recording, and another may be a meeting app in a call.
+    static let sampleIntervalMilliseconds = 10
+
     /// `ps -axo pid=,comm=`: the pid, then the executable's path (which may hold spaces).
     static func parseProcesses(_ text: String) -> [RunningProcess] {
         text.split(separator: "\n").compactMap { line in
@@ -169,7 +174,8 @@ public struct DiagnosticsCollector: Sendable {
         var steps = Self.sampleTargets(processes).map { p in
             let report = "sample-\(Self.fileSafe(p.name))-\(p.pid).txt"
             return Step(file: "sample-\(Self.fileSafe(p.name))-\(p.pid).output.txt",
-                        argv: ["/usr/bin/sample", String(p.pid), String(sampleSeconds), "-mayDie", "-file", folder.appending(path: report).path],
+                        argv: ["/usr/bin/sample", String(p.pid), String(sampleSeconds), String(Self.sampleIntervalMilliseconds), "-mayDie", "-file",
+                               folder.appending(path: report).path],
                         timeout: .seconds(sampleSeconds + 25), report: report,
                         note: p.name == "coreaudiod" ? "the audio server belongs to the system; sampling it needs an administrator" : "")
         }
@@ -180,8 +186,10 @@ public struct DiagnosticsCollector: Sendable {
             Step(file: "system-profiler-audio.txt", argv: ["/usr/sbin/system_profiler", "SPAudioDataType"], timeout: .seconds(30)),
             Step(file: "mdm-enrollment.txt", argv: ["/usr/bin/profiles", "status", "-type", "enrollment"], timeout: .seconds(20)),
             Step(file: "system-extensions.txt", argv: ["/usr/bin/systemextensionsctl", "list"], timeout: .seconds(20)),
-            Step(file: "top.txt", argv: ["/usr/bin/top", "-l", "1", "-o", "cpu", "-n", "25", "-stats", "pid,command,cpu,mem,state,time"],
-                 timeout: .seconds(20)),
+            // Two samples a second apart: `top` works the CPU share out from the difference, so the first table is
+            // all zeros and the second is the one to read.
+            Step(file: "top.txt", argv: ["/usr/bin/top", "-l", "2", "-s", "1", "-o", "cpu", "-n", "25", "-stats", "pid,command,cpu,mem,state,time"],
+                 timeout: .seconds(30)),
         ]
         return steps
     }
@@ -191,10 +199,13 @@ public struct DiagnosticsCollector: Sendable {
     /// Gathers everything and returns the zip. Takes about as long as the slowest step (the samples run side by side).
     public func collect() async throws -> URL {
         let fm = FileManager.default
-        let name = Self.folderPrefix + Self.stamp(now())
+        // The time to the second, and a few random characters: a request from the menu and one from the command line
+        // in the same second get a folder each.
+        let name = Self.folderPrefix + Self.stamp(now()) + "-" + String(UUID().uuidString.prefix(4)).lowercased()
+        Self.log.notice("diagnostics requested (\(name))")
         let folder = outputDirectory.appending(path: name, directoryHint: .isDirectory)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        var summary = ["AutoNote diagnostics, collected \(ISO8601DateFormatter().string(from: now()))", ""]
+        var summary = ["AutoNote diagnostics, collected \(Self.localTime(now())) (local time, like every time in these files)", ""]
 
         // What AutoNote knows, first: quick, and still there if a command below takes its whole time.
         write(machine(), to: folder.appending(path: "machine.txt"))
@@ -207,9 +218,9 @@ public struct DiagnosticsCollector: Sendable {
 
         let audioState = self.audioState
         let stateStarted = Date()
-        let state = await DispatchQueue.global(qos: .userInitiated).runAwaiting(timeout: .seconds(5), { audioState() }, abandoned: { _ in })
-        write(state ?? ["the audio system did not answer within 5 s"], to: folder.appending(path: "audio-state.txt"))
-        summary.append("audio-state.txt: " + (state == nil ? "TIMED OUT after 5 s (the audio server did not answer)"
+        let state = await DispatchQueue.global(qos: .userInitiated).runAwaiting(timeout: audioStateTimeout, { audioState() }, abandoned: { _ in })
+        write(state ?? ["the audio system did not answer in time"], to: folder.appending(path: "audio-state.txt"))
+        summary.append("audio-state.txt: " + (state == nil ? "TIMED OUT (the audio server did not answer)"
                                                            : "ok (\(String(format: "%.2f", Date().timeIntervalSince(stateStarted))) s)"))
 
         let logs = logFiles()   // oldest first
@@ -257,7 +268,8 @@ public struct DiagnosticsCollector: Sendable {
                                       output: outputDirectory.appending(path: name + ".zip.log"), timeout: .seconds(60))
         try? fm.removeItem(at: outputDirectory.appending(path: name + ".zip.log"))
         guard zipped.succeeded, fm.fileExists(atPath: zip.path) else {
-            // The folder holds everything; it is what the owner sends then.
+            // The folder holds everything; it is what the owner sends then. A zip cut short would be sent by mistake.
+            try? fm.removeItem(at: zip)
             prune()
             return folder
         }
@@ -272,16 +284,27 @@ public struct DiagnosticsCollector: Sendable {
         try? Data((lines.joined(separator: "\n") + "\n").utf8).write(to: url)
     }
 
-    /// The home folder's path holds the account name: written as `~` in every text file.
+    /// In every text file: the home folder's path holds the account name, so it is written as `~`; a Bluetooth
+    /// address is masked.
     private func sanitize(_ file: URL) {
-        guard !home.isEmpty, home != "/", let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8),
-              text.contains(home) else { return }
-        try? Data(Self.sanitized(text, home: home).utf8).write(to: file)
+        guard let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) else { return }
+        let clean = Self.sanitized(text, home: home)
+        if clean != text { try? Data(clean.utf8).write(to: file) }
     }
 
     static func sanitized(_ text: String, home: String) -> String {
-        guard !home.isEmpty, home != "/" else { return text }
-        return text.replacingOccurrences(of: home, with: "~")
+        let masked = AudioStateSnapshot.maskAddresses(text)
+        guard !home.isEmpty, home != "/" else { return masked }
+        return masked.replacingOccurrences(of: home, with: "~")
+    }
+
+    private static let log = AudioLog(category: "App")
+
+    static func localTime(_ date: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        f.timeZone = .current
+        return f.string(from: date)
     }
 
     /// Keeps the newest `keep` bundles (zips, and folders a failed zip left).
@@ -319,9 +342,12 @@ public struct DiagnosticsCollector: Sendable {
         "- autonote-calls-in-flight.txt: 集めた時点で、戻ってきていない AutoNote の呼び出し",
         "- autonote-status.txt: 集めた時点の AutoNote の状態",
         "- audio-state.txt: 音声デバイスの一覧、既定の入出力、音声を開いているアプリ",
-        "- sample-*.txt: Zoom・coreaudiod・AutoNote の各スレッドが、どこで待っていたか",
+        "- sample-*.txt: Zoom・coreaudiod・AutoNote の各スレッドが、どこで待っていたか（5 秒ぶん、10 ミリ秒ごと）",
+        "- top.txt: CPU とメモリを使っているプロセス。表が 2 つあり、CPU の値が正しいのは 2 つ目",
         "- system-audio-log.txt: macOS の音声まわりのログ（直近 15 分）",
-        "- machine.txt、system-profiler-audio.txt、mdm-enrollment.txt、system-extensions.txt、processes.txt、top.txt: 機種・macOS・入っている音声ドライバ・動いているプロセス",
+        "- machine.txt、system-profiler-audio.txt、mdm-enrollment.txt、system-extensions.txt、processes.txt: 機種・macOS・入っている音声ドライバ・動いているプロセス",
+        "",
+        "時刻はどれも、この Mac の現地時刻です。autonote-audio.log の行の時刻は、呼び出しが戻った時刻（STUCK の行は、それを書いた時刻）です。",
         "",
         "入っていないもの",
         "- 音声、文字起こし、議事録、会議の題名、参加者の名前",

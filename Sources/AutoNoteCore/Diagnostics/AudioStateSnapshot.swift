@@ -144,11 +144,14 @@ extension AudioStateSnapshot {
                           hogPID: hog.flatMap { $0 > 0 ? $0 : nil },
                           subDevices: objectList(id, kAudioAggregateDevicePropertyActiveSubDeviceList))
         }
+        // Read without asking first whether the property exists (a failed read says the same), and the device list
+        // only for a process that runs audio: this is read every few seconds for some forty processes.
         let processes = objectList(system, kAudioHardwarePropertyProcessObjectList).map { id in
-            Process(pid: int32(id, kAudioProcessPropertyPID) ?? -1, bundleID: string(id, kAudioProcessPropertyBundleID) ?? "",
-                    runningInput: (CoreAudioHardware.uint32Prop(id, kAudioProcessPropertyIsRunningInput) ?? 0) != 0,
-                    runningOutput: (CoreAudioHardware.uint32Prop(id, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0,
-                    devices: objectList(id, kAudioProcessPropertyDevices))
+            let input = (uint32(id, kAudioProcessPropertyIsRunningInput) ?? 0) != 0
+            let output = (uint32(id, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0
+            return Process(pid: int32(id, kAudioProcessPropertyPID) ?? -1, bundleID: string(id, kAudioProcessPropertyBundleID) ?? "",
+                           runningInput: input, runningOutput: output,
+                           devices: input || output ? objectList(id, kAudioProcessPropertyDevices) : [])
         }
         return AudioStateSnapshot(devices: devices, processes: processes,
                                   defaultInput: AudioRoute.defaultDevice(kAudioHardwarePropertyDefaultInputDevice),
@@ -177,16 +180,18 @@ extension AudioStateSnapshot {
 
     private static func string(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
         var a = address(selector)
-        guard AudioObjectHasProperty(id, &a) else { return nil }
         var ref: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &ref) == noErr, let ref else { return nil }
         return ref.takeRetainedValue() as String
     }
 
+    private static func uint32(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
+        int32(id, selector).map { UInt32(bitPattern: $0) }
+    }
+
     private static func int32(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Int32? {
         var a = address(selector)
-        guard AudioObjectHasProperty(id, &a) else { return nil }
         var value: Int32 = 0
         var size = UInt32(MemoryLayout<Int32>.size)
         guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &value) == noErr else { return nil }

@@ -71,7 +71,15 @@ public final class DiagnosticsLogFile: Sendable {
         guard let handle = try? FileHandle(forWritingTo: url) else { return }
         s.size = Int((try? handle.seekToEnd()) ?? 0)
         s.handle = handle
-        if s.size >= maxBytes { rotate(&s); open(&s) }
+        // A file an earlier run left full. Should the move fail (then the file is still there and still full), it is
+        // emptied instead: the log goes on, and nothing here calls itself.
+        guard s.size >= maxBytes else { return }
+        rotate(&s)
+        if !fm.fileExists(atPath: url.path) { fm.createFile(atPath: url.path, contents: nil) }
+        guard let fresh = try? FileHandle(forWritingTo: url) else { return }
+        try? fresh.truncate(atOffset: 0)
+        s.size = 0
+        s.handle = fresh
     }
 
     private func rotate(_ s: inout State) {
@@ -123,7 +131,7 @@ public struct AudioLogMessage: ExpressibleByStringInterpolation, Sendable {
 /// read from one file its owner sends.
 ///
 /// What must never be written here: audio, transcript text, names of people. Device names go to the file only
-/// (`fileOnly`), never to the unified log.
+/// (`fileOnly`), never to the unified log. In the file, Bluetooth addresses are masked in every line.
 public struct AudioLog: Sendable {
     public static let subsystem = "com.yutaokoshi.autonote"
 
@@ -149,7 +157,8 @@ public struct AudioLog: Sendable {
     /// For lines that hold a device name: the file gets them, the unified log does not.
     public func fileOnly(_ text: String) { write("N", text) }
 
+    /// A Bluetooth device's UID holds its address; no line of the file keeps one (`AudioStateSnapshot.maskAddresses`).
     private func write(_ level: String, _ text: String) {
-        Self.file?.append("\(level) [\(category)] \(text)")
+        Self.file?.append("\(level) [\(category)] \(AudioStateSnapshot.maskAddresses(text))")
     }
 }

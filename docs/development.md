@@ -48,7 +48,7 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 
 - 音声の仕組み（Core Audio・AVAudioEngine・TCC）を呼ぶ所は `AudioTrace.shared.call("呼び出しの名前", "対象") { … }` で包む。名前・対象・かかった時間・結果が 1 行残り、0.25 秒以上は `SLOW`、戻らない呼び出しは 2・10・60・300 秒の時点で `STUCK` が出る。1 秒に何度も呼ぶ読み取りは `quiet: true`（遅いときと失敗したときだけ残る）
 - デバイスの名前を含む行は `fileOnly` で書く（統合ログには出さない）。音声・文字起こし・人の名前は、どちらにも書かない
-- 録音中は `CoreAudioRouteMonitor` が 1 秒ごとに音声の状態（`AudioStateSnapshot`）を読み、変わった所だけを書く
+- 録音中は `CoreAudioRouteMonitor` が 2 秒ごとに音声の状態（`AudioStateSnapshot`）を読み、変わった所だけを書く。読み取りは専用のキューで動き、`stop()` はそれを待たない（音声サーバーが答えないときに、録音の停止を巻き込まないため）
 - 「診断データを集める…」と `autonote diagnose` は `DiagnosticsCollector`。集めるコマンドを足すときは `steps(processes:folder:)` に足し、ほかのプロセスの引数や会議の中身が入らないことを確かめる
 - テストでは `AudioLog.install` を呼ばないかぎりファイルは作られない
 

@@ -49,7 +49,8 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
             Self.logger.notice("system audio permission: the TCC calls were not found, nothing is checked")
             return .unknown
         }
-        let result = AudioTrace.shared.call("TCCAccessPreflight", Self.service, quiet: true) { calls.preflight(Self.service as CFString, nil) }
+        // As `Int`: 1 and 2 are answers (denied, not asked yet), not failed calls.
+        let result = Int32(AudioTrace.shared.call("TCCAccessPreflight", Self.service, quiet: true) { Int(calls.preflight(Self.service as CFString, nil)) })
         // The raw value too: 1 is also what a service name TCC does not know gets, which a log can tell from a denial
         // only by what the privacy settings show.
         Self.logger.notice("system audio permission: TCC preflight = \(result, privacy: .public)")

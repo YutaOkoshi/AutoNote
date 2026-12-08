@@ -39,6 +39,15 @@ import Testing
         #expect(AudioTrace.fourCharacters(-50) == "no four-character code")
     }
 
+    @Test func anAnswerThatIsNotAStatusIsNotAFailure() {
+        let bench = Bench()
+        // A permission state: 1 is "denied", an answer, not a failed call.
+        let state: Int = bench.make().call("TCCAccessPreflight", "kTCCServiceAudioCapture") { 1 }
+        #expect(state == 1)
+        #expect(bench.texts == ["call TCCAccessPreflight [kTCCServiceAudioCapture] -> result=1 in 0.0 ms"])
+        #expect(bench.lines.withLock { $0[0].error } == false)
+    }
+
     @Test func aSlowCallIsMarked() {
         let bench = Bench()
         bench.make().call("AudioHardwareDestroyAggregateDevice") { bench.advance(1.5) }

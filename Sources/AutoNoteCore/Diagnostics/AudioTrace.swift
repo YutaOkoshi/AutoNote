@@ -107,6 +107,7 @@ public final class AudioTrace: Sendable {
         case is Void: "ok"
         case let status as OSStatus: status == 0 ? "status=0" : "status=\(status) (\(fourCharacters(status)))"
         case let flag as Bool: flag ? "true" : "false"
+        case let number as Int: "result=\(number)"     // an answer that is not a status (a permission state)
         default: "ok"
         }
     }

@@ -58,7 +58,8 @@ import AutoNoteTestSupport
 
     private func collector(_ dir: URL, runner: FakeRunner, log: String? = "2026-12-08T10:00:00.000+09:00 N [AudioTrace] call AudioDeviceStart -> status=0 in 3.0 ms\n",
                            audioState: @escaping @Sendable () -> [String] = { ["default input: none"] },
-                           pending: [AudioTrace.Pending] = [], at date: Date = Date(timeIntervalSince1970: 1_800_000_000), keep: Int = 5) throws -> DiagnosticsCollector {
+                           pending: [AudioTrace.Pending] = [], at date: Date = Date(timeIntervalSince1970: 1_800_000_000), keep: Int = 5,
+                           audioStateTimeout: Duration = .seconds(5)) throws -> DiagnosticsCollector {
         var logs: [URL] = []
         if let log {
             let url = dir.appending(path: "audio.log")
@@ -68,7 +69,7 @@ import AutoNoteTestSupport
         let files = logs
         return DiagnosticsCollector(outputDirectory: dir.appending(path: "diagnostics"), logFiles: { files }, runner: runner,
                                     appStatus: { ["recorder: recording"] }, audioState: audioState, inFlight: { pending },
-                                    machine: { ["machine: Mac16,1"] }, home: "/Users/someone", now: { date }, keep: keep)
+                                    machine: { ["machine: Mac16,1"] }, home: "/Users/someone", now: { date }, keep: keep, audioStateTimeout: audioStateTimeout)
     }
 
     /// Unzips what `collect` returned and gives the folder inside.
@@ -122,7 +123,10 @@ import AutoNoteTestSupport
         #expect(ps == ["/bin/ps", "-axo", "pid=,comm="])
         let samples = runner.ran.withLock { $0.filter { $0[0] == "/usr/bin/sample" } }
         #expect(Set(samples.map { $0[1] }) == ["4100", "312", "5200", "4107"])
-        #expect(samples.allSatisfy { $0[2] == "5" && $0[3] == "-mayDie" && $0[4] == "-file" })
+        // Five seconds, a look every 10 ms (not the default 1 ms: AutoNote is recording while it is sampled).
+        #expect(samples.allSatisfy { $0[2] == "5" && $0[3] == "10" && $0[4] == "-mayDie" && $0[5] == "-file" })
+        let top = try #require(runner.ran.withLock { $0.first { $0[0] == "/usr/bin/top" } })
+        #expect(Array(top[1...4]) == ["-l", "2", "-s", "1"])
     }
 
     @Test func whatCouldNotBeTakenIsSaidAndTheCommandsWordsAreKept() async throws {
@@ -140,6 +144,39 @@ import AutoNoteTestSupport
         #expect(summary.contains("sample-zoom.us-4100.txt: ok"))
     }
 
+    @Test func anAudioSystemThatDoesNotAnswerDoesNotHoldUpTheRest() async throws {
+        let dir = try TemporaryDirectory.make()
+        let started = Date()
+        let zip = try await collector(dir, runner: FakeRunner(ps: Self.ps), audioState: { Thread.sleep(forTimeInterval: 3); return ["late"] },
+                                      audioStateTimeout: .milliseconds(100)).collect()
+        #expect(Date().timeIntervalSince(started) < 2.5)
+        let folder = try await open(zip)
+        #expect(text(folder, "audio-state.txt") == "the audio system did not answer in time\n")
+        #expect(text(folder, "summary.txt").contains("audio-state.txt: TIMED OUT (the audio server did not answer)"))
+        #expect(text(folder, "summary.txt").contains("sample-zoom.us-4100.txt: ok"))
+    }
+
+    @Test func twoRequestsInTheSameSecondGetAFolderEach() async throws {
+        let dir = try TemporaryDirectory.make()
+        let one = try collector(dir, runner: FakeRunner(ps: Self.ps)), two = try collector(dir, runner: FakeRunner(ps: Self.ps))
+        async let a = one.collect(), b = two.collect()
+        let (first, second) = try await (a, b)
+        #expect(first != second)
+        #expect(FileManager.default.fileExists(atPath: first.path) && FileManager.default.fileExists(atPath: second.path))
+        #expect(text(try await open(first), "summary.txt").contains("sample-zoom.us-4100.txt: ok"))
+    }
+
+    @Test func bluetoothAddressesAreMaskedInEveryFile() {
+        #expect(DiagnosticsCollector.sanitized("uid AC-90-85-12-AB-CD:input at /Users/someone/x", home: "/Users/someone") == "uid xx-xx-xx-xx-xx-xx:input at ~/x")
+    }
+
+    @Test func theSummaryGivesLocalTime() async throws {
+        let dir = try TemporaryDirectory.make()
+        let folder = try await open(try await collector(dir, runner: FakeRunner(ps: Self.ps)).collect())
+        let first = text(folder, "summary.txt").split(separator: "\n").first.map(String.init) ?? ""
+        #expect(first == "AutoNote diagnostics, collected \(DiagnosticsCollector.localTime(Date(timeIntervalSince1970: 1_800_000_000))) (local time, like every time in these files)")
+    }
+
     @Test func withoutZoomTheSummarySaysSo() async throws {
         let dir = try TemporaryDirectory.make()
         let folder = try await open(try await collector(dir, runner: FakeRunner(ps: "  312 /usr/sbin/coreaudiod\n")).collect())
@@ -149,6 +186,8 @@ import AutoNoteTestSupport
     @Test func aFailedZipLeavesTheFolderToSend() async throws {
         let dir = try TemporaryDirectory.make()
         let result = try await collector(dir, runner: FakeRunner(ps: Self.ps, zipWorks: false)).collect()
+        // No half-made zip next to it to send by mistake.
+        #expect(try FileManager.default.contentsOfDirectory(atPath: result.deletingLastPathComponent().path) == [result.lastPathComponent])
         var isDirectory: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: result.path, isDirectory: &isDirectory) && isDirectory.boolValue)
         #expect(FileManager.default.fileExists(atPath: result.appending(path: "summary.txt").path))

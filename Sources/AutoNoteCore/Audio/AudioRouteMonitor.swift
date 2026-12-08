@@ -1,5 +1,6 @@
 import Foundation
 import CoreAudio
+import Synchronization
 import os
 
 /// One-line description of the default input and output devices for diagnostics: transport, nominal sample rate,
@@ -50,8 +51,12 @@ public protocol AudioRouteMonitoring: Sendable {
 /// sample rate changes (re-attached when a default changes). All listener blocks run on one serial queue.
 ///
 /// It also writes the whole audio state (`AudioStateSnapshot`: every device, every process with audio open) to the
-/// diagnostics file at the start, and then looks once a second and writes what changed. Those reads are timed like
-/// every other call (`AudioTrace`): a look that takes long says the audio server was slow to answer at that moment.
+/// diagnostics file at the start, and then looks every `pollInterval` and writes what changed. Those reads are timed
+/// like every other call (`AudioTrace`): a look that takes long says the audio server was slow to answer at that
+/// moment, and once a minute the time of one look is written whatever it was.
+///
+/// The looks run on a queue of their own and `stop()` never waits for one: a read the audio server does not answer
+/// must not hold up the end of a recording. A look that has not come back keeps the next one from starting.
 public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Sendable {   // state touched only on `queue`
     private struct Listener {
         var object: AudioObjectID
@@ -64,20 +69,34 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
     private var systemListeners: [Listener] = []
     private var rateListeners: [Listener] = []
     private var active = false
-    private var timer: (any DispatchSourceTimer)?
-    private var lastState: AudioStateSnapshot?
     private let pollInterval: Double
+    private let capture: @Sendable () -> AudioStateSnapshot
+    private let pollQueue = DispatchQueue(label: "com.yutaokoshi.autonote.audioroute.poll", qos: .utility)
+    /// Everything the looks share with `start` and `stop`. `generation` changes at every start and stop, so a look
+    /// that comes back after its recording ended writes nothing.
+    private struct Polling {
+        var generation = 0
+        var timer: (any DispatchSourceTimer)?
+        var last: AudioStateSnapshot?
+        var looks = 0
+    }
+    private let polling = Mutex(Polling())
 
     /// `pollInterval`: seconds between two looks at the audio state; 0 = never look (the listeners alone).
-    public init(pollInterval: Double = 1) { self.pollInterval = pollInterval }
+    /// `capture`: the read of the audio state (tests pass their own).
+    public init(pollInterval: Double = 2, capture: @escaping @Sendable () -> AudioStateSnapshot = { AudioStateSnapshot.capture() }) {
+        self.pollInterval = pollInterval
+        self.capture = capture
+    }
 
     deinit {
+        polling.withLock { $0.timer?.cancel() }
         for l in systemListeners + rateListeners { Self.remove(l, queue) }
     }
 
     public func start(label: String) {
-        queue.sync {
-            guard !active else { return }
+        let started = queue.sync { () -> Bool in
+            guard !active else { return false }
             active = true
             self.label = label
             AudioRoute.logger.notice("\(label, privacy: .public): route at recording start \(AudioRoute.describeDefaults(), privacy: .public)")
@@ -88,17 +107,21 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
                 }) { systemListeners.append(l) }
             }
             attachRateListeners()
+            return true
         }
-        // Not inside the `sync` above: the full read takes longer, and the recording's start does not wait for it.
-        queue.async { self.beginPolling() }
+        if started { beginPolling(label: label) }
     }
 
     public func stop() {
+        // First, and without waiting for a look under way.
+        polling.withLock { p in
+            p.generation += 1
+            p.timer?.cancel(); p.timer = nil
+            p.last = nil
+        }
         queue.sync {
             guard active else { return }
             active = false
-            timer?.cancel(); timer = nil
-            lastState = nil
             for l in systemListeners + rateListeners { Self.remove(l, queue) }
             systemListeners = []; rateListeners = []
             AudioRoute.logger.notice("\(self.label, privacy: .public): route at recording end \(AudioRoute.describeDefaults(), privacy: .public)")
@@ -107,28 +130,51 @@ public final class CoreAudioRouteMonitor: AudioRouteMonitoring, @unchecked Senda
 
     // MARK: - On `queue`
 
-    private func beginPolling() {
-        guard active, pollInterval > 0 else { return }
-        let state = AudioTrace.shared.call("read audio state", "at recording start") { AudioStateSnapshot.capture() }
-        lastState = state
-        AudioRoute.logger.fileOnly("\(label): audio state at recording start")
-        for line in state.lines() { AudioRoute.logger.fileOnly("  " + line) }
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + pollInterval, repeating: pollInterval, leeway: .milliseconds(100))
-        timer.setEventHandler { [weak self] in self?.poll() }
+    // MARK: - On `pollQueue`
+
+    /// The timer's handler runs on `pollQueue`, a serial queue: while one look waits for the audio server the next
+    /// tick waits behind it (ticks that pile up are merged into one), so no two looks ever run at once.
+    private func beginPolling(label: String) {
+        guard pollInterval > 0 else { return }
+        let timer = DispatchSource.makeTimerSource(queue: pollQueue)
+        let generation = polling.withLock { p -> Int in
+            p.generation += 1
+            p.timer?.cancel()
+            p.timer = timer
+            p.last = nil
+            p.looks = 0
+            return p.generation
+        }
+        timer.schedule(deadline: .now(), repeating: pollInterval, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in self?.look(generation, label: label) }
         timer.resume()
-        self.timer = timer
     }
 
-    private func poll() {
-        guard active else { return }
-        let state = AudioTrace.shared.call("read audio state", quiet: true) { AudioStateSnapshot.capture() }
-        defer { lastState = state }
-        guard let last = lastState else { return }
-        for change in state.changes(since: last) {
-            AudioRoute.logger.fileOnly("\(label): \(change)")
+    private func look(_ generation: Int, label: String) {
+        guard let (first, timed) = polling.withLock({ p -> (Bool, Bool)? in
+            guard p.generation == generation else { return nil }
+            defer { p.looks += 1 }
+            // The first look, and one a minute after it, leave their time in the log whatever it was.
+            return (p.looks == 0, p.looks % max(1, Int((60 / pollInterval).rounded())) == 0)
+        }) else { return }
+        let capture = self.capture
+        let state = AudioTrace.shared.call("read audio state", first ? "at recording start" : "", quiet: !timed) { capture() }
+        let last = polling.withLock { p -> AudioStateSnapshot?? in
+            guard p.generation == generation else { return nil }   // the recording ended while this look waited
+            defer { p.last = state }
+            return .some(p.last)
+        }
+        guard let last else { return }
+        if let last {
+            for change in state.changes(since: last) { AudioRoute.logger.fileOnly("\(label): \(change)") }
+        } else {
+            AudioRoute.logger.fileOnly("\(label): audio state at recording start")
+            for line in state.lines() { AudioRoute.logger.fileOnly("  " + line) }
         }
     }
+
+    /// Test hook: how many looks have started since the last `start`.
+    var looksStarted: Int { polling.withLock { $0.looks } }
 
     private func defaultChanged(_ which: String) {
         guard active else { return }
