@@ -236,6 +236,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Read before anything activates the app: `didBecomeActive` puts the reason back to `.user`.
         let reason = quitReason
         guard let model = env?.model else { return .terminateNow }
+        // The moment the quit was asked for: a recording is stopped first, so `AutoNote quitting` comes seconds later.
+        AudioLog(category: "App").notice("AutoNote asked to quit (\(reason == .powerOff ? "log out or power off" : "quit", privacy: .public), recorder \(model.recorder.state.rawValue, privacy: .public))")
         switch QuitPolicy.decide(model.recorder.state, reason: reason) {
         case .terminateNow:
             return .terminateNow
@@ -254,10 +256,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle: "停止して終了")
             alert.addButton(withTitle: "キャンセル")
             guard alert.runModal() == .alertFirstButtonReturn else {
+                AudioLog(category: "App").notice("AutoNote quit cancelled in the confirmation; still running")
                 resetQuitReason()
                 env?.updater.terminationCancelled()
                 return .terminateCancel
             }
+            AudioLog(category: "App").notice("AutoNote quit confirmed; stopping the recording first")
             replyAfter { [env] in await Self.stopAndAwaitJob(model: model, env: env) }
             return .terminateLater
         }
@@ -299,6 +303,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func resetQuitReason() { quitReason = .user }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // When AutoNote was quit, against when a meeting app got unstuck: read from the log, not from memory.
+        AudioLog(category: "App").notice("AutoNote quitting (pid \(ProcessInfo.processInfo.processIdentifier))")
+        AudioLog.file?.flush()
         // First: the quit is certain now, so an update's helper may start (it waits for this process to exit).
         env?.updater.launchPendingHelper()
         liveSummaryTask?.cancel()

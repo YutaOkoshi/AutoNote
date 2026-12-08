@@ -360,7 +360,7 @@ public actor RecordingSession {
         self.queue = queue; processed = 0
         consumer = Task { await self.consume(queue.stream) }
         healthSources = [:]
-        Self.logger.notice("\(id.rawValue, privacy: .public): recording starting; \(MachineReport.summary(), privacy: .public)")
+        Self.logger.notice("\(id.rawValue, privacy: .public): recording starting; \(MachineReport.summary(), privacy: .public); \(MeetingAppWatch.runningLine(), privacy: .public)")
         routeMonitor = sources.makeRouteMonitor()
         routeMonitor?.start(label: id.rawValue)
 

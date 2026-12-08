@@ -10,6 +10,7 @@ private let logger = Logger(subsystem: AppIdentity.bundleID, category: "AppEnvir
 /// hands them to each other.
 @MainActor
 final class AppEnvironment {
+    private static let meetingApps = MeetingAppWatch()
     let environment: [String: String]
     let paths: AppPaths
     let settings: SettingsStore
@@ -117,7 +118,9 @@ final class AppEnvironment {
         // The recording path's log goes to a file from here on (`AudioLog`), so the owner of a Mac nobody else can
         // reach has something to send.
         AudioLog.install(DiagnosticsLogFile(url: paths.audioLogFile))
-        AudioLog(category: "App").notice("AutoNote started; \(MachineReport.summary())")
+        AudioLog(category: "App").notice("AutoNote started (pid \(ProcessInfo.processInfo.processIdentifier)); \(MachineReport.summary())")
+        // Which meeting apps were running before AutoNote, and every launch and quit of one from here on.
+        Self.meetingApps.start()
         let settings = SettingsStore(paths: paths)
         let s = try await settings.load()
         let manifests = ManifestStore(paths: paths)
