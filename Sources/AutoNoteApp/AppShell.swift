@@ -23,6 +23,9 @@ final class AppShell {
     /// The settings tab to show. `showSettings` sets it; the settings window binds its `TabView` to it.
     var settingsTab: SettingsTab = .general
 
+    /// True while 「診断データを集める…」 runs (the menu shows it and takes no second request).
+    var isCollectingDiagnostics = false
+
     @ObservationIgnored private var openWindowAction: OpenWindowAction?
     @ObservationIgnored private var pending: [String] = []
 
@@ -47,6 +50,29 @@ final class AppShell {
             openWindowAction(id: id)
         } else if !pending.contains(id) {
             pending.append(id)
+        }
+    }
+
+    private static let audioLog = AudioLog(category: "App")
+
+    /// Gathers the diagnostics bundle and shows it in Finder. Nothing here stops or changes the recording.
+    func collectDiagnostics() {
+        guard let env, !isCollectingDiagnostics else { return }
+        isCollectingDiagnostics = true
+        Task {
+            defer { isCollectingDiagnostics = false }
+            do {
+                let bundle = try await env.diagnostics.collect()
+                Self.audioLog.notice("diagnostics shown in Finder")
+                NSWorkspace.shared.activateFileViewerSelecting([bundle])
+            } catch {
+                // Into the audio log: it is what is sent when there is no bundle.
+                Self.audioLog.error("diagnostics failed: \(String(describing: error), privacy: .public)")
+                AudioLog.file?.flush()
+                // The audio log's files and nothing else: the folder they are in also holds what automations printed.
+                let files = AudioLog.file?.files() ?? []
+                if files.isEmpty { NSWorkspace.shared.open(env.paths.logsDirectory) } else { NSWorkspace.shared.activateFileViewerSelecting(files) }
+            }
         }
     }
 

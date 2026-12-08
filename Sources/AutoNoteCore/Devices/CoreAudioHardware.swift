@@ -38,7 +38,9 @@ public final class CoreAudioHardware: AudioHardwareQuerying {
         let queue = DispatchQueue(label: "autonote.coreaudio.devicelist")
         let block: AudioObjectPropertyListenerBlock = { _, _ in onChange() }
         var address = Self.address(kAudioHardwarePropertyDevices)
-        let status = AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block)
+        let status = AudioTrace.shared.call("AudioObjectAddPropertyListenerBlock", "device list") {
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block)
+        }
         guard status == noErr else { throw CoreAudioHardwareError(status: status) }
         return Observation(queue: queue, block: block)
     }
@@ -75,7 +77,10 @@ public final class CoreAudioHardware: AudioHardwareQuerying {
             guard isFirst else { return }
             var address = CoreAudioHardware.address(kAudioHardwarePropertyDevices)
             // The status is ignored on purpose: there is no recovery, and a failure only means the listener was already gone.
-            _ = AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block)
+            let (queue, block) = (self.queue, self.block)
+            _ = AudioTrace.shared.call("AudioObjectRemovePropertyListenerBlock", "device list", quiet: true) {
+                AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, queue, block) == noErr
+            }
         }
 
         deinit { cancel() }

@@ -129,6 +129,9 @@ struct MenuBarContent: View {
         case .settings:
             Button("設定…") { shell.showSettings(.general, using: openSettings) }
             .keyboardShortcut(",")
+            // Here, not in a window: it is pressed while another app hangs, before AutoNote is quit.
+            Button(shell.isCollectingDiagnostics ? "診断データを集めています…（Finder が開くまで終了しない）" : "診断データを集める…") { shell.collectDiagnostics() }
+                .disabled(shell.isCollectingDiagnostics)
             if Self.showsDevMenu {
                 Divider()
                 DevMenu()

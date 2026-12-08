@@ -22,6 +22,8 @@ public struct CLIInvocation: Equatable, Sendable {
         case .import: 86_400
         case .merge: 120
         case .updateCheck: 30
+        // The samples and the system log take a while; each has its own limit inside the app.
+        case .diagnose: 240
         case .automationsRun: AutomationDefinition.timeoutRange.upperBound + AutomationRunner.defaultKillGraceSeconds + 30
         default: 10
         }
@@ -80,6 +82,7 @@ public enum CLIParser {
         case "mute": return try noArguments(.mute)
         case "unmute": return try noArguments(.unmute)
         case "status": return try noArguments(.status)
+        case "diagnose": return try noArguments(.diagnose)
         case "bookmark":
             return make(.bookmark, rest.isEmpty ? IPCArgs() : IPCArgs(note: rest.joined(separator: " ")))
         case "list":

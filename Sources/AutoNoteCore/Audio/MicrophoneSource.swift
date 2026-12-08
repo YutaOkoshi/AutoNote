@@ -83,7 +83,7 @@ public actor MicrophoneSource: AudioSource {
         var format: InputFormat
     }
 
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "MicrophoneSource")
+    private static let logger = AudioLog(category: "MicrophoneSource")
 
     private let deviceUID: String?
     private let clock: MeetingClock
@@ -171,6 +171,7 @@ public actor MicrophoneSource: AudioSource {
     public func start(onBuffer: @Sendable @escaping (AudioChunk) -> Void) async throws {
         guard case .idle = state else { throw AudioSourceError.alreadyStarted }
         let status = permission.status()
+        Self.logger.notice("microphone permission: \(status.rawValue, privacy: .public)")
         guard status == .authorized else { throw AudioSourceError.microphonePermission(status) }
         let deviceID = try resolveDevice()
         state = .starting

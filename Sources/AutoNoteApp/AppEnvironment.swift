@@ -40,6 +40,8 @@ final class AppEnvironment {
     let retentionScheduler: RetentionScheduler
     /// The daily update check and the swap (spec: アプリ内の自動アップデート).
     let updater: AppUpdater
+    /// 「診断データを集める…」 and `autonote diagnose`.
+    let diagnostics: DiagnosticsCollector
     let ports: AppPorts
     let readiness: LiveReadinessPort
     let model: AppModel
@@ -72,7 +74,7 @@ final class AppEnvironment {
                  translationRuntimeAvailable: Bool, crashRecovery: CrashRecovery,
                  catalog: EngineCatalog, models: ModelManager,
                  automationsFile: AutomationsFile, retention: Retention, retentionScheduler: RetentionScheduler,
-                 updater: AppUpdater, ports: AppPorts, readiness: LiveReadinessPort, model: AppModel, notifier: SystemUserNotifier,
+                 diagnostics: DiagnosticsCollector, updater: AppUpdater, ports: AppPorts, readiness: LiveReadinessPort, model: AppModel, notifier: SystemUserNotifier,
                  server: SocketServer, routing: NoticeRouting) {
         self.environment = environment
         self.paths = paths
@@ -97,6 +99,7 @@ final class AppEnvironment {
         self.automationsFile = automationsFile
         self.retention = retention
         self.retentionScheduler = retentionScheduler
+        self.diagnostics = diagnostics
         self.updater = updater
         self.ports = ports
         self.readiness = readiness
@@ -111,6 +114,10 @@ final class AppEnvironment {
         // 1. Paths, settings, manifests.
         let paths = AppPaths.resolve(environment: environment)
         try paths.createBaseDirectories()
+        // The recording path's log goes to a file from here on (`AudioLog`), so the owner of a Mac nobody else can
+        // reach has something to send.
+        AudioLog.install(DiagnosticsLogFile(url: paths.audioLogFile))
+        AudioLog(category: "App").notice("AutoNote started; \(MachineReport.summary())")
         let settings = SettingsStore(paths: paths)
         let s = try await settings.load()
         let manifests = ManifestStore(paths: paths)
@@ -284,7 +291,17 @@ final class AppEnvironment {
         }
         model.withdrawNotice = { [notifier] id in await notifier.withdraw(id: id) }
         routing.model = model
-        let server = SocketServer(socketURL: paths.socketFile, handler: CommandRouter(ports: ports))
+        let queueForDiagnostics = ports.queue
+        let diagnostics = DiagnosticsCollector(outputDirectory: paths.diagnosticsDirectory, appStatus: {
+            // State only: no meeting title, no device name.
+            let snap = await recorderPort.current()
+            let jobs = await queueForDiagnostics.status().items.filter { $0.state != "done" }
+            return ["AutoNote \(AutoNoteVersion.current)",
+                    "recorder: \(snap.state.rawValue)\(snap.meetingID.map { " (meeting \($0.rawValue))" } ?? "")\(snap.micMuted ? ", microphone muted" : "")",
+                    "post-processing jobs waiting or running: \(jobs.count)"] + jobs.map { "  \($0.state) \($0.stage)" }
+        })
+        let server = SocketServer(socketURL: paths.socketFile,
+                                  handler: CommandRouter(ports: ports, diagnostics: { try await diagnostics.collect() }))
 
         // Audio retention (R9).
         let retention = Retention(paths: paths, services: .standard)
@@ -298,7 +315,7 @@ final class AppEnvironment {
             translationRuntimeAvailable: onDevice != nil, crashRecovery: crashRecovery, catalog: catalog,
             models: models,
             automationsFile: automationsFile, retention: retention, retentionScheduler: retentionScheduler,
-            updater: updater, ports: ports, readiness: readiness, model: model, notifier: notifier, server: server, routing: routing)
+            diagnostics: diagnostics, updater: updater, ports: ports, readiness: readiness, model: model, notifier: notifier, server: server, routing: routing)
     }
 
     /// What a save did beyond writing `settings.json`, for the settings screen to show.

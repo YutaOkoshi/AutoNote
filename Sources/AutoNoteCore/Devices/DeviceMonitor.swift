@@ -5,7 +5,7 @@ import os
 /// one serial loop inside the actor handles them in order (snapshot -> DeviceListDiff -> WakeSuppression).
 /// Recordings that span a sleep are out of scope here (Y18).
 public actor DeviceMonitor {
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "DeviceMonitor")
+    private static let logger = AudioLog(category: "DeviceMonitor")
 
     private enum Input: Sendable {
         case hardwareChanged

@@ -23,7 +23,7 @@ public protocol RecordingControl: Sendable {
 
 /// Thin adapter over `RecordingSession`. Errors of the non-throwing operations are logged and swallowed.
 public actor RecordingSessionControl: RecordingControl {
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "RecordingControl")
+    private static let logger = AudioLog(category: "RecordingControl")
 
     private let session: RecordingSession
     /// Set by `stop(reason:)` while its `.stopped` event has not been seen yet. Holding the reason (not just a flag)

@@ -13,7 +13,7 @@ public struct AVMicrophonePermission: MicrophonePermissionChecking {
     public init() {}
 
     public func status() -> MicrophonePermissionStatus {
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        switch AudioTrace.shared.call("AVCaptureDevice.authorizationStatus", "audio", quiet: true, { AVCaptureDevice.authorizationStatus(for: .audio) }) {
         case .authorized: .authorized
         case .notDetermined: .notDetermined
         case .restricted: .restricted
@@ -91,10 +91,11 @@ public final class AVMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {  
     /// AVAudioEngine → voice processing (before the device) → current device → input format.
     public func prepare(deviceID: AudioDeviceID?, voiceProcessing: Bool) throws -> InputFormat {
         if let observer { NotificationCenter.default.removeObserver(observer); self.observer = nil }
+        let target = deviceID.map { "device #\($0)" } ?? "default input"
         let engine = AVAudioEngine()
-        let input = engine.inputNode
+        let input = AudioTrace.shared.call("AVAudioEngine.inputNode", target) { engine.inputNode }
         if voiceProcessing {
-            do { try input.setVoiceProcessingEnabled(true) } catch {
+            do { try AudioTrace.shared.call("AVAudioInputNode.setVoiceProcessingEnabled", target) { try input.setVoiceProcessingEnabled(true) } } catch {
                 throw AudioSourceError.coreAudio(call: "setVoiceProcessingEnabled", status: OSStatus(truncatingIfNeeded: (error as NSError).code))
             }
         }
@@ -102,11 +103,13 @@ public final class AVMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {  
             guard let unit = input.audioUnit else {
                 throw AudioSourceError.coreAudio(call: "AudioUnitSetProperty", status: kAudioUnitErr_Uninitialized)
             }
-            let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
-                                              &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+            let status = AudioTrace.shared.call("AudioUnitSetProperty(CurrentDevice)", target) {
+                AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0,
+                                     &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+            }
             guard status == noErr else { throw AudioSourceError.coreAudio(call: "AudioUnitSetProperty", status: status) }
         }
-        let fmt = input.outputFormat(forBus: 0)
+        let fmt = AudioTrace.shared.call("AVAudioInputNode.outputFormat", target) { input.outputFormat(forBus: 0) }
         guard fmt.commonFormat == .pcmFormatFloat32, fmt.sampleRate > 0, fmt.channelCount > 0 else {
             throw AudioSourceError.unsupportedFormat
         }
@@ -122,12 +125,13 @@ public final class AVMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {  
     /// installTap → prepare → start.
     public func start(writingTo ring: AudioRingBuffer) throws {
         guard let engine, let format else { throw AudioSourceError.unsupportedFormat }
-        engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.makeTapBlock(ring: ring))
-        engine.prepare()
+        let block = Self.makeTapBlock(ring: ring)
+        AudioTrace.shared.call("AVAudioInputNode.installTap", "microphone") { engine.inputNode.installTap(onBus: 0, bufferSize: 4096, format: format, block: block) }
+        AudioTrace.shared.call("AVAudioEngine.prepare", "microphone") { engine.prepare() }
         do {
-            try engine.start()
+            try AudioTrace.shared.call("AVAudioEngine.start", "microphone") { try engine.start() }
         } catch {
-            engine.inputNode.removeTap(onBus: 0)
+            AudioTrace.shared.call("AVAudioInputNode.removeTap", "microphone") { engine.inputNode.removeTap(onBus: 0) }
             throw AudioSourceError.coreAudio(call: "AVAudioEngine.start", status: OSStatus(truncatingIfNeeded: (error as NSError).code))
         }
     }
@@ -136,8 +140,8 @@ public final class AVMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {  
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         guard let engine else { return }
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        AudioTrace.shared.call("AVAudioInputNode.removeTap", "microphone") { engine.inputNode.removeTap(onBus: 0) }
+        AudioTrace.shared.call("AVAudioEngine.stop", "microphone") { engine.stop() }
         self.engine = nil
         self.format = nil
     }

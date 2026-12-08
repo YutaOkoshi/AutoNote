@@ -5,9 +5,13 @@ public struct CommandRouter: IPCHandler {
     private let ports: AppPorts
     private let now: @Sendable () -> Date
     private let calendar: Calendar
+    private let diagnostics: (@Sendable () async throws -> URL)?
 
-    public init(ports: AppPorts, now: @Sendable @escaping () -> Date = { Date() }, calendar: Calendar = .current) {
+    /// `diagnostics`: gathers the diagnostics bundle and returns where it is; nil = `diagnose` is refused.
+    public init(ports: AppPorts, now: @Sendable @escaping () -> Date = { Date() }, calendar: Calendar = .current,
+                diagnostics: (@Sendable () async throws -> URL)? = nil) {
         self.ports = ports
+        self.diagnostics = diagnostics
         self.now = now
         self.calendar = calendar
     }
@@ -80,6 +84,9 @@ public struct CommandRouter: IPCHandler {
             return IPCResult(meetingID: try await ports.meetings.merge(ids.map(MeetingID.init(rawValue:))).rawValue)
         case .automationsList:
             return IPCResult(automations: await ports.automations.summaries().0)
+        case .diagnose:
+            guard let diagnostics else { throw AppCommandError.failed("診断データを集められません") }
+            return IPCResult(path: try await diagnostics().path)
         case .updateStatus:
             return IPCResult(update: await ports.update.status())
         case .updateCheck:

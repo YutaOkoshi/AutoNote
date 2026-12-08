@@ -25,7 +25,7 @@ public actor RecordingSession {
     /// Disk checks happen at most this often on the meeting timeline.
     public static let diskCheckEverySeconds: Double = 10
 
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "RecordingSession")
+    private static let logger = AudioLog(category: "RecordingSession")
 
     let paths: AppPaths
     let manifests: ManifestStore
@@ -360,6 +360,7 @@ public actor RecordingSession {
         self.queue = queue; processed = 0
         consumer = Task { await self.consume(queue.stream) }
         healthSources = [:]
+        Self.logger.notice("\(id.rawValue, privacy: .public): recording starting; \(MachineReport.summary(), privacy: .public)")
         routeMonitor = sources.makeRouteMonitor()
         routeMonitor?.start(label: id.rawValue)
 

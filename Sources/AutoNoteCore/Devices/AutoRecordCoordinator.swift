@@ -16,7 +16,7 @@ public enum AutoRecordError: Error, Equatable, Sendable { case notRecording }
 /// it is running under and deadlocks silently. The UI must dispatch notice actions and other callbacks as
 /// separate `Task`s.
 public actor AutoRecordCoordinator {
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "devices")
+    private static let logger = AudioLog(category: "devices")
 
     private let monitor: DeviceMonitor
     private let registry: DeviceRegistry
