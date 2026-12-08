@@ -236,6 +236,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Read before anything activates the app: `didBecomeActive` puts the reason back to `.user`.
         let reason = quitReason
         guard let model = env?.model else { return .terminateNow }
+        // The moment the quit was asked for: a recording is stopped first, so `AutoNote quitting` comes seconds later.
+        AudioLog(category: "App").notice("AutoNote asked to quit (recorder \(model.recorder.state.rawValue, privacy: .public))")
         switch QuitPolicy.decide(model.recorder.state, reason: reason) {
         case .terminateNow:
             return .terminateNow
@@ -300,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         // When AutoNote was quit, against when a meeting app got unstuck: read from the log, not from memory.
-        AudioLog(category: "App").notice("AutoNote quitting")
+        AudioLog(category: "App").notice("AutoNote quitting (pid \(ProcessInfo.processInfo.processIdentifier))")
         AudioLog.file?.flush()
         // First: the quit is certain now, so an update's helper may start (it waits for this process to exit).
         env?.updater.launchPendingHelper()

@@ -132,7 +132,7 @@ import AutoNoteTestSupport
         // `comm` is the executable; `args` / `command` would carry a meeting link.
         #expect(ps == ["/bin/ps", "-axo", "pid=,comm="])
         // The start times come from a second `ps`, again without arguments.
-        #expect(runner.ran.withLock { $0.contains(["/bin/ps", "-axo", "pid=,lstart=,comm="]) })
+        #expect(runner.ran.withLock { $0.contains(["/usr/bin/env", "LC_ALL=C", "/bin/ps", "-axo", "pid=,lstart=,comm="]) })
         let samples = runner.ran.withLock { $0.filter { $0[0] == "/usr/bin/sample" } }
         #expect(Set(samples.map { $0[1] }) == ["4100", "312", "5200", "4107"])
         // Five seconds, a look every 10 ms (not the default 1 ms: AutoNote is recording while it is sampled).

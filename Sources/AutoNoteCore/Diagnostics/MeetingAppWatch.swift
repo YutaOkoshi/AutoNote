@@ -22,30 +22,39 @@ public final class MeetingAppWatch: @unchecked Sendable {   // `observers` is se
 
     public enum Event: String, Sendable { case launched, quit }
 
-    /// Zoom, Teams (new and classic), Webex (meetings and the app), Google Meet's app, Slack (huddles).
+    /// Zoom, Teams (new and classic), Webex (meetings and the app), Slack (huddles). Not browsers: a browser is
+    /// launched and quit for everything else too (the bundle's `process-start-times.txt` has when it was started).
     public static let bundleIDs: Set<String> = [
         "us.zoom.xos", "com.microsoft.teams2", "com.microsoft.teams", "com.cisco.webexmeetingsapp", "Cisco-Systems.Spark",
-        "com.google.meet", "com.tinyspeck.slackmacgap",
+        "com.tinyspeck.slackmacgap",
     ]
 
     private static let log = AudioLog(category: "App")
     private let center: NotificationCenter
     private let write: @Sendable (String) -> Void
+    private let identify: @Sendable (Notification) -> (bundleID: String?, pid: Int32)
     private var observers: [any NSObjectProtocol] = []
 
-    public init(center: NotificationCenter = NSWorkspace.shared.notificationCenter, write: (@Sendable (String) -> Void)? = nil) {
+    /// `identify`: which app a launch or quit notification is about (tests pass their own).
+    public init(center: NotificationCenter = NSWorkspace.shared.notificationCenter, write: (@Sendable (String) -> Void)? = nil,
+                identify: (@Sendable (Notification) -> (bundleID: String?, pid: Int32))? = nil) {
         self.center = center
         self.write = write ?? { line in Self.log.notice("\(line)") }
+        self.identify = identify ?? { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            return (app?.bundleIdentifier, app?.processIdentifier ?? 0)
+        }
     }
 
-    /// Writes which meeting apps run now, then one line for each launch and quit.
+    /// Writes which meeting apps run now, then one line for each launch and quit. The time of such a line is when
+    /// this app heard of it (on its main thread): late, or missing, when this app itself is stuck.
     public func start(running: [App] = MeetingAppWatch.running(), now: Date = Date()) {
         write(Self.runningLine(running, now: now))
-        let write = self.write
+        let write = self.write, identify = self.identify
         for (name, event) in [(NSWorkspace.didLaunchApplicationNotification, Event.launched), (NSWorkspace.didTerminateApplicationNotification, Event.quit)] {
             observers.append(center.addObserver(forName: name, object: nil, queue: nil) { note in
-                let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                if let line = Self.eventLine(event, bundleID: app?.bundleIdentifier, pid: app?.processIdentifier ?? 0) { write(line) }
+                let app = identify(note)
+                if let line = Self.eventLine(event, bundleID: app.bundleID, pid: app.pid) { write(line) }
             })
         }
     }
