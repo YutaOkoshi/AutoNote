@@ -63,6 +63,17 @@ import Testing
         #expect(lines[7] == "  (no bundle id) pid 10 open, not running")
     }
 
+    @Test func anAggregateShowsWhichDevicesItRuns() {
+        // What `AVAudioEngine` makes for a microphone: the default input and the default output in one device.
+        var aggregate = Device(id: 127, name: "CADefaultDeviceAggregate-500-0", uid: "CADefaultDeviceAggregate-500-0", transport: "aggregate",
+                               inputChannels: 1, outputChannels: 2, sampleRate: 48000, running: true, subDevices: [81, 70])
+        #expect(aggregate.line == "#127 \"CADefaultDeviceAggregate-500-0\" aggregate in=1ch out=2ch 48000Hz running made of #81,#70 uid=CADefaultDeviceAggregate-500-0")
+        let before = state(devices: [speakers, headset, aggregate])
+        aggregate.subDevices = [81]
+        #expect(state(devices: [speakers, headset, aggregate]).changes(since: before)
+                == ["device #127 \"CADefaultDeviceAggregate-500-0\": made of #81,#70 -> #81"])
+    }
+
     @Test func bluetoothAddressesAreMasked() {
         #expect(AudioStateSnapshot.maskAddresses("AC-90-85-12-ab-CD:input") == "xx-xx-xx-xx-xx-xx:input")
         #expect(AudioStateSnapshot.maskAddresses("00:11:22:33:44:55") == "xx-xx-xx-xx-xx-xx")

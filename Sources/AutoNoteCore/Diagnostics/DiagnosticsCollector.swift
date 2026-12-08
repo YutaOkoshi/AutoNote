@@ -127,10 +127,15 @@ public struct DiagnosticsCollector: Sendable {
         "process == \"coreaudiod\"",
         "subsystem BEGINSWITH \"com.apple.coreaudio\"",
         "subsystem BEGINSWITH \"com.apple.audio\"",
-        "subsystem == \"\(AudioLog.subsystem)\"",
+        "(subsystem == \"\(AudioLog.subsystem)\" AND process == \"AutoNoteApp\" AND category IN {\(logCategories.map { "\"\($0)\"" }.joined(separator: ", "))})",
         "(process == \"zoom.us\" AND (senderImagePath CONTAINS \"CoreAudio\" OR senderImagePath CONTAINS \"AudioToolbox\" OR senderImagePath CONTAINS \"AVFAudio\"))",
         "(process == \"tccd\" AND eventMessage CONTAINS \"\(AudioLog.subsystem)\")",
     ].joined(separator: " OR ")
+
+    /// This app's categories that go into the system log's extract: the recording path and what starts and stops it.
+    /// The others (transcription, minutes, automations) stay out.
+    static let logCategories = ["App", "AudioTrace", "AudioRoute", "AudioHealth", "ProcessTapSource", "MicrophoneSource",
+                                "RecordingSession", "RecordingControl", "devices", "DeviceMonitor", "HotKeyCenter", "SocketServer"]
 
     /// Whose threads are sampled: Zoom and its helpers, the audio server, AutoNote itself. At most `limit`.
     static func sampleTargets(_ processes: [RunningProcess], limit: Int = 8) -> [RunningProcess] {

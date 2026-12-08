@@ -21,17 +21,21 @@ public struct AudioStateSnapshot: Sendable, Equatable {
         public var running: Bool
         /// The process that holds the device for itself (hog mode), or nil.
         public var hogPID: Int32?
+        /// An aggregate device's active sub-devices, by `id` (which real devices it runs); empty for any other device.
+        public var subDevices: [UInt32]
 
         public init(id: UInt32, name: String, uid: String, manufacturer: String = "", transport: String, inputChannels: Int,
-                    outputChannels: Int, sampleRate: Int, running: Bool, hogPID: Int32? = nil) {
+                    outputChannels: Int, sampleRate: Int, running: Bool, hogPID: Int32? = nil, subDevices: [UInt32] = []) {
             self.id = id; self.name = name; self.uid = uid; self.manufacturer = manufacturer; self.transport = transport
             self.inputChannels = inputChannels; self.outputChannels = outputChannels; self.sampleRate = sampleRate
-            self.running = running; self.hogPID = hogPID
+            self.running = running; self.hogPID = hogPID; self.subDevices = subDevices
         }
 
         var line: String {
             "#\(id) \"\(name)\" \(transport) in=\(inputChannels)ch out=\(outputChannels)ch \(sampleRate)Hz \(running ? "running" : "idle")"
-                + (hogPID.map { " hog=pid \($0)" } ?? "") + " uid=\(uid)" + (manufacturer.isEmpty ? "" : " by \"\(manufacturer)\"")
+                + (hogPID.map { " hog=pid \($0)" } ?? "")
+                + (subDevices.isEmpty ? "" : " made of " + subDevices.map { "#\($0)" }.joined(separator: ","))
+                + " uid=\(uid)" + (manufacturer.isEmpty ? "" : " by \"\(manufacturer)\"")
         }
     }
 
@@ -93,6 +97,9 @@ public struct AudioStateSnapshot: Sendable, Equatable {
             if was.outputChannels != device.outputChannels { parts.append("output channels \(was.outputChannels) -> \(device.outputChannels)") }
             if was.running != device.running { parts.append(device.running ? "now running" : "now idle") }
             if was.hogPID != device.hogPID { parts.append("hog \(was.hogPID.map { "pid \($0)" } ?? "none") -> \(device.hogPID.map { "pid \($0)" } ?? "none")") }
+            if was.subDevices != device.subDevices {
+                parts.append("made of \(was.subDevices.map { "#\($0)" }.joined(separator: ",")) -> \(device.subDevices.map { "#\($0)" }.joined(separator: ","))")
+            }
             if was.transport != device.transport { parts.append("transport \(was.transport) -> \(device.transport)") }
             if was.name != device.name || was.uid != device.uid { parts.append("is now \(device.line)") }
             if !parts.isEmpty { out.append("device #\(device.id) \"\(device.name)\": " + parts.joined(separator: ", ")) }
@@ -134,7 +141,8 @@ extension AudioStateSnapshot {
                           outputChannels: CoreAudioHardware.channelCount(id, kAudioObjectPropertyScopeOutput),
                           sampleRate: Int((AudioRoute.nominalSampleRate(id) ?? 0).rounded()),
                           running: (CoreAudioHardware.uint32Prop(id, kAudioDevicePropertyDeviceIsRunningSomewhere) ?? 0) != 0,
-                          hogPID: hog.flatMap { $0 > 0 ? $0 : nil })
+                          hogPID: hog.flatMap { $0 > 0 ? $0 : nil },
+                          subDevices: objectList(id, kAudioAggregateDevicePropertyActiveSubDeviceList))
         }
         let processes = objectList(system, kAudioHardwarePropertyProcessObjectList).map { id in
             Process(pid: int32(id, kAudioProcessPropertyPID) ?? -1, bundleID: string(id, kAudioProcessPropertyBundleID) ?? "",

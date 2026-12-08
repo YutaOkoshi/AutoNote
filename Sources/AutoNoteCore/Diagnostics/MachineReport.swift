@@ -24,7 +24,7 @@ public enum MachineReport {
     static let driverFolders = ["/Library/Audio/Plug-Ins/HAL", "/Library/Extensions", "/Library/SystemExtensions",
                                 "/Library/LaunchDaemons", "/Library/LaunchAgents"]
 
-    /// `6.2.11 (43613)` from the app's `Info.plist`, or nil when Zoom is not in either Applications folder.
+    /// `7.2.5 (90525)` from the app's `Info.plist`, or nil when Zoom is not in either Applications folder.
     public static func zoomVersion(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String? {
         let candidates = [URL(filePath: "/Applications/zoom.us.app"), home.appending(path: "Applications/zoom.us.app")]
         for app in candidates {
@@ -37,7 +37,9 @@ public enum MachineReport {
         guard let data = try? Data(contentsOf: infoPlist),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let short = plist["CFBundleShortVersionString"] as? String else { return nil }
-        return (plist["CFBundleVersion"] as? String).map { "\(short) (\($0))" } ?? short
+        // Zoom's short version already holds its build (`7.2.5 (90525)`); others get the build appended.
+        guard !short.contains("("), let build = plist["CFBundleVersion"] as? String, build != short else { return short }
+        return "\(short) (\(build))"
     }
 
     private static func memoryGB() -> Int { Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824).rounded()) }

@@ -176,7 +176,10 @@ import AutoNoteTestSupport
 
     @Test func theSystemLogIsLimitedToAudioAndLeavesOutWhatAMeetingAppSaysItself() {
         let p = DiagnosticsCollector.logPredicate
-        #expect(p.contains("process == \"coreaudiod\"") && p.contains("subsystem == \"com.yutaokoshi.autonote\""))
+        #expect(p.contains("process == \"coreaudiod\""))
+        // This app's recording path only: not the categories that deal with transcripts and minutes.
+        #expect(p.contains("(subsystem == \"com.yutaokoshi.autonote\" AND process == \"AutoNoteApp\" AND category IN {\"App\", \"AudioTrace\""))
+        #expect(!p.contains("Summar") && !p.contains("Transcri") && !p.contains("Minutes"))
         // Zoom's own lines only when they come from inside the audio frameworks.
         #expect(p.contains("(process == \"zoom.us\" AND (senderImagePath CONTAINS \"CoreAudio\""))
         #expect(!p.contains("process == \"zoom.us\" OR"))
@@ -217,6 +220,10 @@ import AutoNoteTestSupport
         let plist: [String: Any] = ["CFBundleShortVersionString": "6.2.11", "CFBundleVersion": "43613"]
         try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
         #expect(MachineReport.bundleVersion(infoPlist: contents.appending(path: "Info.plist")) == "6.2.11 (43613)")
+        // Zoom writes the build into the short version itself.
+        let zoom: [String: Any] = ["CFBundleShortVersionString": "7.2.5 (90525)", "CFBundleVersion": "7.2.5.90525"]
+        try PropertyListSerialization.data(fromPropertyList: zoom, format: .xml, options: 0).write(to: contents.appending(path: "Info.plist"))
+        #expect(MachineReport.bundleVersion(infoPlist: contents.appending(path: "Info.plist")) == "7.2.5 (90525)")
     }
 
     @Test func theDriverFoldersAreListed() {
