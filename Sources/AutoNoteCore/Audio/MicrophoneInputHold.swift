@@ -72,7 +72,7 @@ public final class CoreAudioBluetoothInputHold: MicrophoneInputHolding, Sendable
         var proc: AudioDeviceIOProcID
     }
 
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "MicrophoneSource")
+    private static let logger = AudioLog(category: "MicrophoneSource")
 
     private let held = Mutex<Held?>(nil)
     private let times = HeldInputTimes()
@@ -95,16 +95,19 @@ public final class CoreAudioBluetoothInputHold: MicrophoneInputHolding, Sendable
         times.reset()
         let times = self.times
         var proc: AudioDeviceIOProcID?
-        var status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, _, _, _, _ in
-            times.noteCallback(now: DispatchTime.now().uptimeNanoseconds)
+        let queue = self.queue
+        var status = AudioTrace.shared.call("AudioDeviceCreateIOProcIDWithBlock", "bluetooth input hold #\(device)") {
+            AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue) { _, _, _, _, _ in
+                times.noteCallback(now: DispatchTime.now().uptimeNanoseconds)
+            }
         }
         guard status == noErr, let proc else {
             Self.logger.error("mic input hold: IOProc not created (\(status, privacy: .public))")
             return false
         }
-        status = AudioDeviceStart(device, proc)
+        status = AudioTrace.shared.call("AudioDeviceStart", "bluetooth input hold #\(device)") { AudioDeviceStart(device, proc) }
         guard status == noErr else {
-            AudioDeviceDestroyIOProcID(device, proc)
+            _ = AudioTrace.shared.call("AudioDeviceDestroyIOProcID", "bluetooth input hold #\(device)") { AudioDeviceDestroyIOProcID(device, proc) }
             Self.logger.error("mic input hold: start failed (\(status, privacy: .public))")
             return false
         }
@@ -128,8 +131,8 @@ public final class CoreAudioBluetoothInputHold: MicrophoneInputHolding, Sendable
 
     public func release() {
         guard let h = held.withLock({ h -> Held? in defer { h = nil }; return h }) else { return }
-        AudioDeviceStop(h.device, h.proc)
-        AudioDeviceDestroyIOProcID(h.device, h.proc)
+        _ = AudioTrace.shared.call("AudioDeviceStop", "bluetooth input hold #\(h.device)") { AudioDeviceStop(h.device, h.proc) }
+        _ = AudioTrace.shared.call("AudioDeviceDestroyIOProcID", "bluetooth input hold #\(h.device)") { AudioDeviceDestroyIOProcID(h.device, h.proc) }
         Self.logger.notice("mic input hold released")
     }
 }

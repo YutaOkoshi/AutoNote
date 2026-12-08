@@ -13,6 +13,8 @@ public enum IPCCommand: String, Codable, Sendable, CaseIterable {
     /// Development only (`autonote dev update`), not in the public usage: the updater's status, and 「今すぐ確認」.
     case updateStatus = "update.status"
     case updateCheck = "update.check"
+    /// Gathers the diagnostics bundle (`DiagnosticsCollector`) and answers with its path.
+    case diagnose
 }
 
 public struct IPCArgs: Codable, Equatable, Sendable {

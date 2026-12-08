@@ -71,7 +71,7 @@ extension DispatchQueue {
 }
 
 enum SourceDrain {
-    static let healthLogger = Logger(subsystem: "com.yutaokoshi.autonote", category: "AudioHealth")
+    static let healthLogger = AudioLog(category: "AudioHealth")
     /// Seconds of meeting time per debug line with the callback count of the track.
     static let healthWindowSeconds = 10.0
 

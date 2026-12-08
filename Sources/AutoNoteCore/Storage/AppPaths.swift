@@ -30,6 +30,11 @@ public struct AppPaths: Sendable, Equatable {
     public var queueJobsDirectory: URL { root.appending(path: "queue/jobs", directoryHint: .isDirectory) }
     public var logsDirectory: URL { root.appending(path: "logs", directoryHint: .isDirectory) }
     public var logFile: URL { root.appending(path: "logs/autonote.log") }
+    /// The recording path's log (`AudioLog`): calls into the audio system and device changes. At most two files of
+    /// `DiagnosticsLogFile.defaultMaxBytes` each (`audio.log` and `audio.log.1`).
+    public var audioLogFile: URL { root.appending(path: "logs/audio.log") }
+    /// The zips 「診断データを集める」 makes (`DiagnosticsCollector`); the newest few are kept.
+    public var diagnosticsDirectory: URL { root.appending(path: "diagnostics", directoryHint: .isDirectory) }
     public var portableMirrorDirectory: URL { root.appending(path: "portable-mirror", directoryHint: .isDirectory) }
     public var vaultStateDirectory: URL { root.appending(path: "vault-state", directoryHint: .isDirectory) }
     public var modelsDirectory: URL { root.appending(path: "models", directoryHint: .isDirectory) }

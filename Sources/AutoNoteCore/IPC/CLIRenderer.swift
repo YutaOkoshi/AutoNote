@@ -19,6 +19,7 @@ public enum CLIRenderer {
            autonote mute | unmute
            autonote bookmark [メモ]
            autonote status [--json]
+           autonote diagnose
            autonote list [--since YYYY-MM-DD] [--json]
            autonote latest [--open] [--json]
            autonote import <file>
@@ -50,6 +51,7 @@ public enum CLIRenderer {
         case .status: return CLIOutput(stdout: statusText(result.status ?? StatusResult()))
         case .list: return CLIOutput(stdout: listText(result.meetings ?? [], timeZone: timeZone))
         case .latest: return CLIOutput(stdout: (result.path ?? "") + "\n")
+        case .diagnose: return CLIOutput(stdout: "診断データを集めました: \(result.path ?? "")\n")
         case .import, .regenerate, .merge: return CLIOutput(stdout: "受け付けました: \(result.meetingID ?? inv.args.meetingID ?? "")\n")
         case .automationsList: return CLIOutput(stdout: automationsText(result.automations ?? []))
         case .automationsRun: return runOutput(result.run)

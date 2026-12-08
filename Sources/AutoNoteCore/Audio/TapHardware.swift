@@ -52,6 +52,11 @@ public struct CoreAudioTapHardware: TapHardware {
         guard status == noErr else { throw AudioSourceError.coreAudio(call: call, status: status) }
     }
 
+    /// Runs one Core Audio call under `AudioTrace` (name, what it acts on, time, status) and throws on a failure.
+    private static func traced(_ call: String, _ detail: String, _ body: () -> OSStatus) throws {
+        try check(AudioTrace.shared.call(call, detail, body), call)
+    }
+
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
@@ -64,7 +69,9 @@ public struct CoreAudioTapHardware: TapHardware {
         desc.isPrivate = spec.isPrivate
         desc.muteBehavior = spec.muted ? .muted : .unmuted
         var tap = AudioObjectID(kAudioObjectUnknown)
-        try Self.check(AudioHardwareCreateProcessTap(desc, &tap), "AudioHardwareCreateProcessTap")
+        try Self.traced("AudioHardwareCreateProcessTap", "global stereo tap, excluding \(spec.excludeBundleIDs.joined(separator: ",")), \(spec.muted ? "muted" : "unmuted")") {
+            AudioHardwareCreateProcessTap(desc, &tap)
+        }
         return (tap, desc.uuid.uuidString)
     }
 
@@ -72,7 +79,9 @@ public struct CoreAudioTapHardware: TapHardware {
         var addr = Self.address(kAudioTapPropertyFormat)
         var asbd = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
-        try Self.check(AudioObjectGetPropertyData(tap, &addr, 0, nil, &size, &asbd), "AudioObjectGetPropertyData(kAudioTapPropertyFormat)")
+        try Self.traced("AudioObjectGetPropertyData(kAudioTapPropertyFormat)", "tap #\(tap)") {
+            AudioObjectGetPropertyData(tap, &addr, 0, nil, &size, &asbd)
+        }
         return asbd
     }
 
@@ -94,47 +103,60 @@ public struct CoreAudioTapHardware: TapHardware {
     public func createAggregate(_ description: [String: any Sendable]) throws -> AudioObjectID {
         var device = AudioObjectID(kAudioObjectUnknown)
         let dict = description as [String: Any] as NSDictionary
-        try Self.check(AudioHardwareCreateAggregateDevice(dict as CFDictionary, &device), "AudioHardwareCreateAggregateDevice")
+        let subDevices = (description[kAudioAggregateDeviceSubDeviceListKey] as? [Any])?.count ?? 0
+        try Self.traced("AudioHardwareCreateAggregateDevice", "private, tap only: \(subDevices == 0 ? "yes" : "no, \(subDevices) sub-device(s)")") {
+            AudioHardwareCreateAggregateDevice(dict as CFDictionary, &device)
+        }
         return device
     }
 
     public func createIOProc(_ device: AudioObjectID, queue: DispatchQueue, block: @escaping AudioDeviceIOBlock) throws -> AudioDeviceIOProcID {
         var proc: AudioDeviceIOProcID?
-        try Self.check(AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue, block), "AudioDeviceCreateIOProcIDWithBlock")
+        try Self.traced("AudioDeviceCreateIOProcIDWithBlock", "tap aggregate #\(device)") {
+            AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue, block)
+        }
         guard let proc else { throw AudioSourceError.coreAudio(call: "AudioDeviceCreateIOProcIDWithBlock", status: kAudioHardwareUnspecifiedError) }
         return proc
     }
 
     public func start(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
-        try Self.check(AudioDeviceStart(device, proc), "AudioDeviceStart")
+        try Self.traced("AudioDeviceStart", "tap aggregate #\(device)") { AudioDeviceStart(device, proc) }
     }
 
     public func stop(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
-        try Self.check(AudioDeviceStop(device, proc), "AudioDeviceStop")
+        try Self.traced("AudioDeviceStop", "tap aggregate #\(device)") { AudioDeviceStop(device, proc) }
     }
 
     public func destroyIOProc(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
-        try Self.check(AudioDeviceDestroyIOProcID(device, proc), "AudioDeviceDestroyIOProcID")
+        try Self.traced("AudioDeviceDestroyIOProcID", "tap aggregate #\(device)") { AudioDeviceDestroyIOProcID(device, proc) }
     }
 
     public func destroyAggregate(_ device: AudioObjectID) throws {
-        try Self.check(AudioHardwareDestroyAggregateDevice(device), "AudioHardwareDestroyAggregateDevice")
+        try Self.traced("AudioHardwareDestroyAggregateDevice", "tap aggregate #\(device)") { AudioHardwareDestroyAggregateDevice(device) }
     }
 
     public func destroyTap(_ tap: AudioObjectID) throws {
-        try Self.check(AudioHardwareDestroyProcessTap(tap), "AudioHardwareDestroyProcessTap")
+        try Self.traced("AudioHardwareDestroyProcessTap", "tap #\(tap)") { AudioHardwareDestroyProcessTap(tap) }
     }
 
-    public func routeDescription() -> String { AudioRoute.describeDefaults() }
+    public func routeDescription() -> String {
+        AudioTrace.shared.call("read default devices", quiet: true) { AudioRoute.describeDefaults() }
+    }
 
-    public func outputRouteToken() -> String? { try? defaultOutputDeviceUID() }
+    public func outputRouteToken() -> String? {
+        AudioTrace.shared.call("read default output device", quiet: true) { try? defaultOutputDeviceUID() }
+    }
 
     /// The HAL's process objects (`kAudioHardwarePropertyProcessObjectList`) with `kAudioProcessPropertyIsRunningOutput`.
     /// Measured on macOS 27.2: true within 0.5 s of a process starting playback and false within 0.5 s of its end; a
     /// browser keeps it true for about 10 s after a pause, and for as long as a page plays digital silence.
     public func otherProcessIsPlayingAudio(excludingBundleIDs: [String]) -> Bool? {
+        AudioTrace.shared.call("read processes running output", quiet: true) { Self.otherProcessIsPlaying(excludingBundleIDs) }
+    }
+
+    private static func otherProcessIsPlaying(_ excludingBundleIDs: [String]) -> Bool? {
         let system = AudioObjectID(kAudioObjectSystemObject)
-        var listAddr = Self.address(kAudioHardwarePropertyProcessObjectList)
+        var listAddr = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(system, &listAddr, 0, nil, &size) == noErr else { return nil }
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
@@ -142,16 +164,16 @@ public struct CoreAudioTapHardware: TapHardware {
         guard AudioObjectGetPropertyData(system, &listAddr, 0, nil, &size, &ids) == noErr else { return nil }
         let me = getpid()
         for id in ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size) {
-            var runningAddr = Self.address(kAudioProcessPropertyIsRunningOutput)
+            var runningAddr = address(kAudioProcessPropertyIsRunningOutput)
             var running: UInt32 = 0
             var runningSize = UInt32(MemoryLayout<UInt32>.size)
             guard AudioObjectGetPropertyData(id, &runningAddr, 0, nil, &runningSize, &running) == noErr, running != 0 else { continue }
-            var pidAddr = Self.address(kAudioProcessPropertyPID)
+            var pidAddr = address(kAudioProcessPropertyPID)
             var pid: pid_t = -1
             var pidSize = UInt32(MemoryLayout<pid_t>.size)
             if AudioObjectGetPropertyData(id, &pidAddr, 0, nil, &pidSize, &pid) == noErr, pid == me { continue }
             if !excludingBundleIDs.isEmpty {
-                var bundleAddr = Self.address(kAudioProcessPropertyBundleID)
+                var bundleAddr = address(kAudioProcessPropertyBundleID)
                 var bundle: Unmanaged<CFString>?
                 var bundleSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
                 if AudioObjectGetPropertyData(id, &bundleAddr, 0, nil, &bundleSize, &bundle) == noErr, let bundle,

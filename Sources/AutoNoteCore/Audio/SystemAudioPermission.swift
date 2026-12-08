@@ -33,7 +33,7 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
     private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
     private typealias Request = @convention(c) (CFString, CFDictionary?, @convention(block) @escaping (Bool) -> Void) -> Void
 
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "ProcessTapSource")
+    private static let logger = AudioLog(category: "ProcessTapSource")
     private static let service = "kTCCServiceAudioCapture"
     /// Both calls or neither: without the request an undetermined permission could never be asked for.
     private static let calls: (preflight: Preflight, request: Request)? = {
@@ -49,7 +49,7 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
             Self.logger.notice("system audio permission: the TCC calls were not found, nothing is checked")
             return .unknown
         }
-        let result = calls.preflight(Self.service as CFString, nil)
+        let result = AudioTrace.shared.call("TCCAccessPreflight", Self.service, quiet: true) { calls.preflight(Self.service as CFString, nil) }
         // The raw value too: 1 is also what a service name TCC does not know gets, which a log can tell from a denial
         // only by what the privacy settings show.
         Self.logger.notice("system audio permission: TCC preflight = \(result, privacy: .public)")
@@ -73,8 +73,12 @@ public struct TCCSystemAudioPermission: SystemAudioPermissionChecking {
 
     public func request() async -> Bool {
         guard let calls = Self.calls else { return false }
-        return await withCheckedContinuation { continuation in
+        Self.logger.notice("system audio permission: TCCAccessRequest sent (the system dialog)")
+        let started = Date()
+        let granted = await withCheckedContinuation { continuation in
             calls.request(Self.service as CFString, nil) { granted in continuation.resume(returning: granted) }
         }
+        Self.logger.notice("system audio permission: TCCAccessRequest answered \(granted ? "granted" : "refused") after \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
+        return granted
     }
 }

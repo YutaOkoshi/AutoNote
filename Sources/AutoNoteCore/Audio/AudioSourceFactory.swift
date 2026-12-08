@@ -24,8 +24,11 @@ public struct LiveAudioSourceFactory: AudioSourceFactory {
         self.tapLayout = tapLayout
     }
 
+    private static let logger = AudioLog(category: "RecordingSession")
+
     public func makeSystemSource(clock: MeetingClock) -> any AudioSource {
-        ProcessTapSource(clock: clock, permission: TCCSystemAudioPermission(), layout: tapLayout)
+        Self.logger.notice("sources: system audio by a global process tap (aggregate layout: \(tapLayout == .tapOnly ? "tap only, no output device inside" : "tap plus the default output device")); microphone voice processing: \(voiceProcessing ? "on" : "off")")
+        return ProcessTapSource(clock: clock, permission: TCCSystemAudioPermission(), layout: tapLayout)
     }
 
     public func makeMicrophoneSource(deviceUID: String?, clock: MeetingClock) -> any AudioSource {

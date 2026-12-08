@@ -82,13 +82,16 @@ public final class HALMicrophoneEngine: MicrophoneEngine, @unchecked Sendable { 
     public func start(writingTo ring: AudioRingBuffer) throws {
         guard let device, format != nil else { throw AudioSourceError.unsupportedFormat }
         var procID: AudioDeviceIOProcID?
-        var status = AudioDeviceCreateIOProcIDWithBlock(&procID, device, ioQueue, Self.makeIOBlock(ring: ring))
+        let block = Self.makeIOBlock(ring: ring), queue = ioQueue
+        var status = AudioTrace.shared.call("AudioDeviceCreateIOProcIDWithBlock", "microphone #\(device)") {
+            AudioDeviceCreateIOProcIDWithBlock(&procID, device, queue, block)
+        }
         guard status == noErr, let procID else {
             throw AudioSourceError.coreAudio(call: "AudioDeviceCreateIOProcIDWithBlock", status: status)
         }
-        status = AudioDeviceStart(device, procID)
+        status = AudioTrace.shared.call("AudioDeviceStart", "microphone #\(device)") { AudioDeviceStart(device, procID) }
         guard status == noErr else {
-            AudioDeviceDestroyIOProcID(device, procID)
+            _ = AudioTrace.shared.call("AudioDeviceDestroyIOProcID", "microphone #\(device)") { AudioDeviceDestroyIOProcID(device, procID) }
             throw AudioSourceError.coreAudio(call: "AudioDeviceStart", status: status)
         }
         proc = procID
@@ -97,8 +100,8 @@ public final class HALMicrophoneEngine: MicrophoneEngine, @unchecked Sendable { 
 
     public func stop() {
         if let device, let proc {
-            AudioDeviceStop(device, proc)
-            AudioDeviceDestroyIOProcID(device, proc)
+            _ = AudioTrace.shared.call("AudioDeviceStop", "microphone #\(device)") { AudioDeviceStop(device, proc) }
+            _ = AudioTrace.shared.call("AudioDeviceDestroyIOProcID", "microphone #\(device)") { AudioDeviceDestroyIOProcID(device, proc) }
         }
         proc = nil
         running = false
@@ -190,7 +193,7 @@ public final class RoutingMicrophoneEngine: MicrophoneEngine, @unchecked Sendabl
     private let defaultInput: @Sendable () -> AudioObjectID?
     /// The default input at `prepare(deviceID: nil)`; nil when prepared for a fixed device.
     private var preparedDefault: AudioObjectID?
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "MicrophoneSource")
+    private static let logger = AudioLog(category: "MicrophoneSource")
 
     public init(av: any MicrophoneEngine = AVMicrophoneEngine(), hal: any MicrophoneEngine = HALMicrophoneEngine(),
                 usesHAL: @escaping @Sendable (AudioDeviceID?, Bool) -> Bool = RoutingMicrophoneEngine.bluetoothWithoutVoiceProcessing,

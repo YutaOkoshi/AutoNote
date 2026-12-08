@@ -132,7 +132,7 @@ public actor ProcessTapSource: AudioSource {
         var format: AudioStreamBasicDescription
     }
 
-    private static let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "ProcessTapSource")
+    private static let logger = AudioLog(category: "ProcessTapSource")
 
     private let clock: MeetingClock
     private let hardware: any TapHardware
