@@ -52,11 +52,16 @@ public protocol MicrophoneEngine: AnyObject, Sendable {
     /// True when the prepared graph reads a device that is no longer the one to read (the default input changed under
     /// a graph that followed it, or its device disappeared) though it may still run with the same format.
     var needsRebuild: Bool { get }
+    /// True while the engine runs on its own IO that keeps the input device in use as long as it runs and never stops
+    /// itself on a configuration change (the HAL IOProc). Then a Bluetooth input needs no separate hold between
+    /// rebuilds: the engine's IO keeps the headset on HFP. Read on the source's control queue.
+    var keepsInputOpen: Bool { get }
 }
 
 extension MicrophoneEngine {
     public func routeDescription() -> String { "unavailable" }
     public var needsRebuild: Bool { false }
+    public var keepsInputOpen: Bool { false }
 }
 
 /// `AVAudioEngine` input node with a tap that copies each buffer into the ring.

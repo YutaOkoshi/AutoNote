@@ -21,6 +21,11 @@ public struct MicrophoneRecoveryPolicy: Sendable, Equatable {
     public var holdSettle: Duration
     /// …waiting at most this long; then the rebuild goes on anyway.
     public var holdSettleTimeout: Duration
+    /// With a held Bluetooth input and an engine that keeps the input open itself (`MicrophoneEngine.keepsInputOpen`,
+    /// the HAL IOProc): once callbacks have flowed this long, the hold is released, so AutoNote runs one IOProc on the
+    /// headset instead of two; a rebuild takes the hold again before it stops the engine. nil: hold for the whole
+    /// recording, as before 0.8.7.
+    public var holdParkAfter: Duration?
     /// After a rebuild, callbacks flowing this long without another rebuild give the `maxRebuilds` budget back, so a
     /// long meeting with now-and-then interruptions never runs out of it.
     public var rebuildBudgetReset: Duration
@@ -40,11 +45,12 @@ public struct MicrophoneRecoveryPolicy: Sendable, Equatable {
                 stallTimeout: Duration = .seconds(2), retryDelay: Duration = .milliseconds(500),
                 maxConsecutiveFailures: Int = 5, maxRebuilds: Int = 30,
                 holdSettle: Duration = .milliseconds(300), holdSettleTimeout: Duration = .seconds(2),
+                holdParkAfter: Duration? = .seconds(3),
                 rebuildBudgetReset: Duration = .seconds(60),
                 zeroTimeout: Duration? = .seconds(5), zeroRetryMax: Duration = .seconds(60), maxZeroRebuilds: Int = 3) {
         self.checkInterval = checkInterval; self.settleDelay = settleDelay; self.stallTimeout = stallTimeout
         self.retryDelay = retryDelay; self.maxConsecutiveFailures = maxConsecutiveFailures; self.maxRebuilds = maxRebuilds
-        self.holdSettle = holdSettle; self.holdSettleTimeout = holdSettleTimeout
+        self.holdSettle = holdSettle; self.holdSettleTimeout = holdSettleTimeout; self.holdParkAfter = holdParkAfter
         self.rebuildBudgetReset = rebuildBudgetReset
         self.zeroTimeout = zeroTimeout; self.zeroRetryMax = zeroRetryMax; self.maxZeroRebuilds = maxZeroRebuilds
     }
@@ -63,9 +69,11 @@ public struct MicrophoneRecoveryPolicy: Sendable, Equatable {
 /// and then rebuilds: engine stop → re-resolve the device → `prepare` (re-reads the format) → new ring, converter
 /// and drain → `start`. Chunks keep their host-time stamps, so the gap becomes silence on the track's timeline.
 /// After `policy.maxConsecutiveFailures` rebuilds without a callback, it gives up and reports through `health`.
-/// A Bluetooth input is also held open by `inputHold` for the whole recording: without it, every rebuild's engine stop
-/// lets the headset fall back to A2DP and the next start's switch to HFP stops the new engine again (seen on the real
-/// headset). A rebuild waits (bounded) until the held input runs steadily before it starts the engine.
+/// A Bluetooth input is also held open by `inputHold`: without it, every rebuild's engine stop lets the headset fall
+/// back to A2DP and the next start's switch to HFP stops the new engine again (seen on the real headset). A rebuild
+/// waits (bounded) until the held input runs steadily before it starts the engine. When the engine keeps the input open
+/// itself (the HAL IOProc), the hold is parked once callbacks flow (`policy.holdParkAfter`) and taken again at the start
+/// of each rebuild, before the engine stops: between rebuilds AutoNote then runs one IOProc on the headset, not two.
 public actor MicrophoneSource: AudioSource {
     public nonisolated let track: Track = .mic
     public nonisolated let health: SourceHealth? = SourceHealth()
@@ -136,6 +144,8 @@ public actor MicrophoneSource: AudioSource {
     var isWatching: Bool { watchdog != nil }
     /// Whether `inputHold` holds a Bluetooth input for this recording.
     private var holdingInput = false
+    /// The hold was released because the engine keeps the input open itself; a rebuild takes it again first.
+    private var holdParked = false
 
     public init(deviceUID: String?, clock: MeetingClock, voiceProcessing: Bool = false,
                 permission: any MicrophonePermissionChecking = AVMicrophonePermission(),
@@ -237,6 +247,7 @@ public actor MicrophoneSource: AudioSource {
             let finished = await controlQueue.runAwaiting(timeout: stopTimeout) { engine.stop(); engine.setConfigurationChangeHandler(nil) }
             lastStopTimedOut = !finished
             if !finished { Self.logger.error("engine stop timeout") }
+            holdParked = false
             await releaseHold()
             if let pipeline {
                 pipeline.drain.cancel()
@@ -366,7 +377,9 @@ public actor MicrophoneSource: AudioSource {
                now - lastNonZeroAt >= zeroTimeout, now >= nextZeroRebuildAt, now >= nextRebuildAllowedAt {
                 let zeros = "only zero samples for \(Self.seconds(now - lastNonZeroAt)) s"
                 rebuildTask = Task { await self.rebuild(reason: zeros, forZeros: true) }
+                return
             }
+            await parkHoldIfDue(now)
             return
         }
         guard now >= nextRebuildAllowedAt else { return }
@@ -399,6 +412,15 @@ public actor MicrophoneSource: AudioSource {
         Self.logger.notice("mic rebuild #\(attempt, privacy: .public) (\(reason, privacy: .public)) \(self.engine.routeDescription(), privacy: .public)")
 
         let engine = self.engine, timeout = self.stopTimeout
+        if holdParked {
+            // Before the engine stops, so the headset never goes without a user of its input (and back to A2DP).
+            holdParked = false
+            let hold = inputHold, deviceID = try? resolveDevice()
+            holdingInput = await controlQueue.runAwaiting(timeout: timeout, { hold.hold(deviceID: deviceID) },
+                                                          abandoned: { held in if held { hold.release() } }) ?? false
+            Self.logger.notice("mic rebuild #\(attempt, privacy: .public): input hold \(self.holdingInput ? "taken again before the engine stops (2 IOProcs on the input until the engine runs steadily)" : "not taken again (the input is not bluetooth)", privacy: .public)")
+            guard case .running = state else { return }
+        }
         if !(await controlQueue.runAwaiting(timeout: timeout) { engine.stop() }) {
             Self.logger.error("mic rebuild #\(attempt, privacy: .public): engine stop timeout")
         }
@@ -497,6 +519,7 @@ public actor MicrophoneSource: AudioSource {
             health?.addDroppedFrames(old.ring.droppedFrames)
         }
         pipeline = nil
+        holdParked = false
         await releaseHold()
         let message = "microphone input stopped and \(rebuilds) rebuild(s) did not bring it back (\(reason))"
         Self.logger.error("mic gave up after \(self.rebuilds, privacy: .public) rebuild(s): \(reason, privacy: .public)")
@@ -516,6 +539,20 @@ public actor MicrophoneSource: AudioSource {
             try? await Task.sleep(for: .milliseconds(25))
         }
         Self.logger.notice("mic rebuild #\(attempt, privacy: .public): held input not steady after \(Self.seconds(self.now() - started), privacy: .public) s; starting anyway")
+    }
+
+    /// Releases the hold once callbacks have flowed `policy.holdParkAfter` and the engine keeps the input open itself.
+    private func parkHoldIfDue(_ now: ContinuousClock.Instant) async {
+        // Counted from the later of the first callback and the last rebuild (a rebuild for zeros keeps `healthySince`).
+        guard holdingInput, let after = policy.holdParkAfter, let flowing = healthySince else { return }
+        let since = max(flowing, lastRebuildStartedAt ?? flowing)
+        guard now - since >= after else { return }
+        let engine = self.engine
+        let keeps = await onControlQueueValue { engine.keepsInputOpen }
+        guard keeps, case .running = state, rebuildTask == nil, !gaveUp, holdingInput else { return }
+        holdParked = true
+        await releaseHold()
+        Self.logger.notice("mic input hold parked after \(Self.seconds(now - since), privacy: .public) s of input: the engine keeps the bluetooth input open (1 IOProc on the input)")
     }
 
     private func releaseHold() async {

@@ -46,6 +46,9 @@ public final class HALMicrophoneEngine: MicrophoneEngine, @unchecked Sendable { 
         }
     }
 
+    /// Its IOProc keeps the device in use until `stop`; it does not stop itself on a configuration change.
+    public var keepsInputOpen: Bool { running && proc != nil }
+
     /// The default input moved away from the device a default-following graph reads, or the device died.
     public var needsRebuild: Bool {
         guard let device else { return false }
@@ -236,6 +239,7 @@ public final class RoutingMicrophoneEngine: MicrophoneEngine, @unchecked Sendabl
 
     // Read on the source's control queue only (like `prepare`, which replaces `active`).
     public var isRunning: Bool { active?.isRunning ?? false }
+    public var keepsInputOpen: Bool { active?.keepsInputOpen ?? false }
     public func currentFormat() -> InputFormat? { active?.currentFormat() }
     /// Prepared for the default input and the default moved (whichever engine runs: the new default may need the other
     /// one), or the active engine says so.
