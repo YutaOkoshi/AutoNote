@@ -32,7 +32,9 @@ case .help:
 case .dev(let rest):
     exit(await DevCommands.run(rest))
 case .audioSummary:
-    write(await AudioSummary.run(paths: AppPaths.resolve(environment: ProcessInfo.processInfo.environment)), to: .standardOutput)
+    let summary = await AudioSummary.run(paths: AppPaths.resolve(environment: ProcessInfo.processInfo.environment),
+                                         progress: { write($0 + "\n", to: .standardError) })
+    write(summary, to: .standardOutput)
     exit(0)
 case .invocation(let inv):
     let env = ProcessInfo.processInfo.environment

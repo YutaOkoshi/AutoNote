@@ -28,20 +28,20 @@ import Synchronization
 
     @Test func summarizesTheLatestRecordingOnly() {
         let text = AudioSummary.render(logText: Self.log, scan: AudioSummary.SystemScan())
-        #expect(text.contains("録音 20261214-1854-f025 の開始 18:54:57"))
+        #expect(text.contains("録音 20261214-1854-f025: 開始 18:54:57、停止 18:56:00"))
         #expect(text.contains("Mac17,13"))
         #expect(!text.contains("old recording"))
         #expect(text.contains("通話用 HFP と見られる"))
-        #expect(text.contains("[bluetooth input hold #111]"))
-        #expect(text.contains("hold parked"))
+        #expect(text.contains("マイクのエンジン: HAL IOProc"))
+        #expect(text.contains("IOProc の本数: 18:54:57 2 本（保持と取り込み） → 18:55:01 1 本（保持を外した） → 18:56:00 0 本（録音の停止）"))
+        #expect(text.contains("録音の開始時に動いていた会議アプリ: none"))
         #expect(text.contains("18:55:20 meeting app launched: us.zoom.xos"))
         #expect(text.contains("us.zoom.xos pid 4242 open, not running on #111"))
         #expect(text.contains("com.example.recorder pid 77 running input"))
         #expect(!text.contains("com.yutaokoshi.autonote pid 1 running input"))
         #expect(text.contains("遅い・戻らない呼び出し: 1 件"))
-        #expect(text.contains("録音の停止: 18:56:00"))
         #expect(text.contains("マイクの作り直し: 0 回"))
-        #expect(text.contains("判定: この録音の間に、音声の開始が macOS の中で止まった記録は無い"))
+        #expect(text.contains("判定: この録音（18:54:57〜18:56:00）の間に、音声の開始が macOS の中で止まった記録は無い"))
         #expect(text.split(separator: "\n").count <= AudioSummary.maxLines)
     }
 
@@ -75,6 +75,8 @@ import Synchronization
     @Test func saysWhenMacOSsLogCouldNotBeRead() {
         let text = AudioSummary.render(logText: Self.log, scan: AudioSummary.SystemScan(failure: "log: Must be admin to run 'show'"))
         #expect(text.contains("macOS のログ: 読めなかった（log: Must be admin"))
+        #expect(text.contains("判定: macOS のログが読めないので"))
+        #expect(text.contains("IOProc の本数: 18:54:57 2 本"))     // the timeline is there without macOS's log
     }
 
     @Test func withoutARecordingSaysSo() {
@@ -106,6 +108,61 @@ import Synchronization
         let argv = runner.argv.withLock { $0 }
         #expect(argv.prefix(3) == ["/usr/bin/log", "show", "--start"])
         #expect(argv.last == AudioSummary.predicate)
-        #expect(text.contains("ほかのアプリの音声の開始の失敗・時間切れ（0x3C）は無い"))
+        #expect(text.contains("音声の開始の失敗・時間切れ（0x3C）は無い"))
+        #expect(argv.contains("--end"))     // the recording stopped: the query ends a minute after
+    }
+    @Test func countsRebuildsOncePerRebuildAndSaysWhenOneCameJustBefore() {
+        let rebuilds = [
+            "2026-12-14T18:55:10.000+09:00 N [MicrophoneSource] mic rebuild #1 (configuration change) in=bluetooth/16000Hz/1ch/running",
+            "2026-12-14T18:55:10.001+09:00 N [MicrophoneSource] mic rebuild #1: input hold taken again before the engine stops (2 IOProcs on the input until the engine runs steadily)",
+            "2026-12-14T18:55:10.300+09:00 N [MicrophoneSource] mic rebuild #1 restarted the engine (16000 Hz 1 ch; input hold: on)",
+            "2026-12-14T18:55:13.400+09:00 N [MicrophoneSource] mic input hold parked after 3.0 s of input: the engine keeps the bluetooth input open (1 IOProc on the input)",
+            "2026-12-14T18:55:14.000+09:00 N [MicrophoneSource] mic rebuild #2 (no callbacks) in=bluetooth/16000Hz/1ch/running",
+            "2026-12-14T18:55:14.001+09:00 N [MicrophoneSource] mic rebuild #2: input hold taken again before the engine stops (2 IOProcs on the input until the engine runs steadily)",
+        ].joined(separator: "\n")
+        let log = Self.log.replacingOccurrences(of: "2026-12-14T18:55:20.000+09:00 N [App] meeting app launched",
+                                                with: rebuilds + "\n2026-12-14T18:55:20.000+09:00 N [App] meeting app launched")
+        let scan = AudioSummary.SystemScan(lines: [
+            "2026-12-14 18:55:20.000 E  coreaudiod[627:4b0] (CoreAudio) HALS_IOContext_Legacy_Impl::StartIOThread: got an error from starting the IO thread, Error: 0x3C",
+        ])
+        let text = AudioSummary.render(logText: log, scan: scan)
+        #expect(text.contains("マイクの作り直し: 2 回（18:55:10 configuration change, 18:55:14 no callbacks）"))
+        #expect(text.contains("IOProc: 2 本（保持と取り込み）"))
+        #expect(text.contains("その 6 秒前にマイクの作り直し（no callbacks）"))
+        #expect(text.contains("HALS_IOContext_Legacy_Impl::StartIOThread got an error from starting the IO thread Error: 0x3C"))
+    }
+
+    @Test func judgesOnlyTheRecordingAndCountsWhatCameAfterItsStop() {
+        let scan = AudioSummary.SystemScan(lines: [
+            "2026-12-14 18:57:00.000 E  coreaudiod[627:4b0] (CoreAudio) StartIOThread: got an error from starting the IO thread, Error: 0x3C",
+        ])
+        let text = AudioSummary.render(logText: Self.log, scan: scan)
+        #expect(text.contains("の間に、音声の開始の失敗・時間切れ（0x3C）は無い（録音の停止のあとに 1 行）"))
+    }
+
+    @Test func aTimedOutReadKeepsWhatItFound() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "audio-summary-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root)
+        try FileManager.default.createDirectory(at: paths.logsDirectory, withIntermediateDirectories: true)
+        try Self.log.write(to: paths.audioLogFile, atomically: true, encoding: .utf8)
+        struct Runner: DiagnosticsCommandRunning {
+            func run(_ argv: [String], output: URL, timeout: Duration) async -> DiagnosticsCommandResult {
+                try? Data("2026-12-14 18:55:40.100 E  coreaudiod[627:4b0] (CoreAudio) StartIOThread: got an error from starting the IO thread, Error: 0x3C\n".utf8).write(to: output)
+                return DiagnosticsCommandResult(exitCode: 15, timedOut: true)
+            }
+        }
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-14T10:00:00Z"))
+        let text = await AudioSummary.run(paths: paths, runner: Runner(), now: now)
+        #expect(text.contains("macOS のログ: 途中まで読めた（90 秒で時間切れ）"))
+        #expect(text.contains("音声の開始の失敗 1 行"))
+    }
+
+    @Test func namesEchoCancellationAsOutsideTheMitigation() {
+        let log = Self.log
+            .replacingOccurrences(of: "mic engine: HAL IOProc (bluetooth input)", with: "mic engine: AVAudioEngine")
+            .replacingOccurrences(of: "[App] meeting app launched", with: "[RecordingSession] sources: system audio; microphone voice processing: on\n2026-12-14T18:55:20.000+09:00 N [App] meeting app launched")
+        let text = AudioSummary.render(logText: log, scan: AudioSummary.SystemScan())
+        #expect(text.contains("AVAudioEngine（エコー除去あり"))
     }
 }

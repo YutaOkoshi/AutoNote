@@ -415,10 +415,16 @@ public actor MicrophoneSource: AudioSource {
         if holdParked {
             // Before the engine stops, so the headset never goes without a user of its input (and back to A2DP).
             holdParked = false
-            let hold = inputHold, deviceID = try? resolveDevice()
-            holdingInput = await controlQueue.runAwaiting(timeout: timeout, { hold.hold(deviceID: deviceID) },
-                                                          abandoned: { held in if held { hold.release() } }) ?? false
-            Self.logger.notice("mic rebuild #\(attempt, privacy: .public): input hold \(self.holdingInput ? "taken again before the engine stops (2 IOProcs on the input until the engine runs steadily)" : "not taken again (the input is not bluetooth)", privacy: .public)")
+            // The chosen input went away (resolveDevice throws): nothing to hold; the rebuild below holds the new one.
+            // nil (the default input) is a device to hold.
+            if case .success(let deviceID) = Result(catching: { try resolveDevice() }) {
+                let hold = inputHold
+                holdingInput = await controlQueue.runAwaiting(timeout: timeout, { hold.hold(deviceID: deviceID) },
+                                                              abandoned: { held in if held { hold.release() } }) ?? false
+            } else {
+                holdingInput = false
+            }
+            Self.logger.notice("mic rebuild #\(attempt, privacy: .public): input hold \(self.holdingInput ? "taken again before the engine stops (2 IOProcs on the input until the engine runs steadily)" : "not taken again (the input is not bluetooth, or gone)", privacy: .public)")
             guard case .running = state else { return }
         }
         if !(await controlQueue.runAwaiting(timeout: timeout) { engine.stop() }) {
