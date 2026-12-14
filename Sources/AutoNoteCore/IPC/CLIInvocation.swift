@@ -35,6 +35,8 @@ public enum CLIParseResult: Equatable, Sendable {
     case version
     case help
     case dev([String])
+    /// `autonote audio-summary`: read locally (audio.log and macOS's log), without the app.
+    case audioSummary
 }
 
 public struct CLIUsageError: Error, Equatable {
@@ -51,6 +53,9 @@ public enum CLIParser {
         case "--version": return .version
         case "--help", "-h", "help": return .help
         case "dev": return .dev(Array(argv.dropFirst()))
+        case "audio-summary":
+            guard argv.count == 1 else { throw CLIUsageError("audio-summary に余分な引数があります: \(argv.dropFirst().joined(separator: " "))") }
+            return .audioSummary
         default: break
         }
         let json = argv.contains("--json")

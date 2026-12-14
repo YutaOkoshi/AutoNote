@@ -162,6 +162,8 @@ else
     other R5-buffer160 "録音中の AutoNote" --device bt --api ioproc --buffer 160
     other R6-buffer512 "録音中の AutoNote" --device bt --api ioproc --buffer 512
     echo "AutoNote の状態（試験のあと）: $(recorder_state)"
+    # 0.8.7 以降: AutoNote 自身のまとめ（マイクの IOProc の数と、macOS のログの時間切れ）
+    if "$CLI" audio-summary > "$OUT/audio-summary.txt" 2>&1; then :; else rm -f "$OUT/audio-summary.txt"; fi
 fi
 sleep 1
 kill "$LOGPID" 2>/dev/null
@@ -193,6 +195,10 @@ done < "$ROWS"
         echo "マイクの音: 届いた"
     fi
     echo
+    if [ -s "$OUT/audio-summary.txt" ]; then
+        echo "AutoNote のまとめ（全文は audio-summary.txt）:"
+        grep -E "^(macOS のログ|判定)" "$OUT/audio-summary.txt" | sed 's/^/  /'
+    fi
     if [ "$STUCK" -gt 0 ] || [ "$X3C" -gt 0 ]; then
         echo "判定: 時間切れが起きた。どのシナリオかを docs/zoom-hang-check.md の表で読む"
     elif [ "$SLOW" -gt 0 ] || [ "$FAIL" -gt 0 ]; then

@@ -20,6 +20,7 @@ public enum CLIRenderer {
            autonote bookmark [メモ]
            autonote status [--json]
            autonote diagnose
+           autonote audio-summary
            autonote list [--since YYYY-MM-DD] [--json]
            autonote latest [--open] [--json]
            autonote import <file>

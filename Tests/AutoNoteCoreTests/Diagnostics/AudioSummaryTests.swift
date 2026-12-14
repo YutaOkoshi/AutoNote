@@ -1,0 +1,111 @@
+import Testing
+import Foundation
+import Synchronization
+@testable import AutoNoteCore
+
+@Suite struct AudioSummaryTests {
+    /// The latest recording of `audio.log` as 0.8.7 writes it (shortened), after an earlier one.
+    static let log = """
+    2026-12-14T18:40:00.000+09:00 N [RecordingSession] 20261214-1840-aaaa: recording starting; machine: Mac1,1, macOS 27.2, AutoNote 0.8.6; meeting apps running: none
+    2026-12-14T18:40:10.000+09:00 N [MicrophoneSource] mic rebuild #1 (old recording) in=builtin
+    2026-12-14T18:54:56.477+09:00 N [App] meeting apps running: none
+    2026-12-14T18:54:57.930+09:00 N [RecordingSession] 20261214-1854-f025: recording starting; machine: Mac17,13 (Apple M5 Pro, 64 GB), macOS Version 27.2.1 (Build 26B8132), AutoNote 0.8.7, Zoom 7.2.5 (90525); meeting apps running: none
+    2026-12-14T18:54:57.931+09:00 N [AudioRoute] 20261214-1854-f025: route at recording start in=bluetooth/16000Hz/1ch/idle out=bluetooth/44100Hz/2ch/running
+    2026-12-14T18:54:57.957+09:00 N [AudioTrace] call AudioDeviceStart [bluetooth input hold #111] -> status=0 in 15.7 ms
+    2026-12-14T18:54:57.958+09:00 N [MicrophoneSource] mic input hold started (bluetooth input kept open for the recording) in=bluetooth/16000Hz/1ch/running out=bluetooth/44100Hz/2ch/running
+    2026-12-14T18:54:57.959+09:00 N [MicrophoneSource] mic engine: HAL IOProc (bluetooth input)
+    2026-12-14T18:54:57.969+09:00 N [AudioTrace] call AudioDeviceStart [microphone #111] -> status=0 in 0.2 ms
+    2026-12-14T18:54:57.970+09:00 N [AudioRoute]     #111 "Someone's Headset" bluetooth in=1ch out=0ch 16000Hz idle uid=A8-F5-E1-CC-28-4C:input by "Apple Inc."
+    2026-12-14T18:54:57.971+09:00 N [MicrophoneSource] mic engine started (16000 Hz 1 ch; input hold: on, so 2 users of the input from AutoNote) in=bluetooth/16000Hz/1ch/running
+    2026-12-14T18:55:01.000+09:00 N [MicrophoneSource] mic input hold parked after 3.0 s of input: the engine keeps the bluetooth input open (1 IOProc on the input)
+    2026-12-14T18:55:20.000+09:00 N [App] meeting app launched: us.zoom.xos pid 4242
+    2026-12-14T18:55:30.000+09:00 N [AudioRoute] 20261214-1854-f025: process opened audio: us.zoom.xos pid 4242 open, not running on #111
+    2026-12-14T18:55:30.500+09:00 N [AudioRoute] 20261214-1854-f025: process changed: com.example.recorder pid 77 running input on #111 (was: com.example.recorder pid 77 open, not running)
+    2026-12-14T18:55:30.600+09:00 N [AudioRoute] 20261214-1854-f025: process changed: com.yutaokoshi.autonote pid 1 running input on #111 (was: com.yutaokoshi.autonote pid 1 open, not running)
+    2026-12-14T18:55:31.000+09:00 E [AudioTrace] SLOW call read audio state -> ok in 460.0 ms
+    2026-12-14T18:56:00.000+09:00 N [devices] recording -> idle on manualStop (origin: cli, stop: manual, meeting: 20261214-1854-f025)
+    """
+
+    @Test func summarizesTheLatestRecordingOnly() {
+        let text = AudioSummary.render(logText: Self.log, scan: AudioSummary.SystemScan())
+        #expect(text.contains("録音 20261214-1854-f025 の開始 18:54:57"))
+        #expect(text.contains("Mac17,13"))
+        #expect(!text.contains("old recording"))
+        #expect(text.contains("通話用 HFP と見られる"))
+        #expect(text.contains("[bluetooth input hold #111]"))
+        #expect(text.contains("hold parked"))
+        #expect(text.contains("18:55:20 meeting app launched: us.zoom.xos"))
+        #expect(text.contains("us.zoom.xos pid 4242 open, not running on #111"))
+        #expect(text.contains("com.example.recorder pid 77 running input"))
+        #expect(!text.contains("com.yutaokoshi.autonote pid 1 running input"))
+        #expect(text.contains("遅い・戻らない呼び出し: 1 件"))
+        #expect(text.contains("録音の停止: 18:56:00"))
+        #expect(text.contains("マイクの作り直し: 0 回"))
+        #expect(text.contains("判定: この録音の間に、音声の開始が macOS の中で止まった記録は無い"))
+        #expect(text.split(separator: "\n").count <= AudioSummary.maxLines)
+    }
+
+    @Test func leavesOutDeviceNamesAndAddresses() {
+        let text = AudioSummary.render(logText: Self.log, scan: AudioSummary.SystemScan())
+        #expect(!text.contains("Someone"))
+        #expect(!text.contains("A8-F5"))
+    }
+
+    @Test func namesTheOtherAppsTimeoutsAndHowManyIOProcsAutoNoteHadOpen() {
+        let scan = AudioSummary.SystemScan(lines: [
+            "2026-12-14 18:55:40.100 E  coreaudiod[627:4b0] (CoreAudio) HALS_IOContext_Legacy_Impl::StartIOThread: got an error from starting the IO thread, Error: 0x3C A8-F5-E1-CC-28-4C:input",
+            "2026-12-14 18:55:40.200 E  zoom.us[4242:1a] (CoreAudio) HALC_ProxyIOContext::StartAndWaitForState: the server failed to start, Error: 0x3C",
+            "2026-12-14 18:55:54.100 E  coreaudiod[627:4b0] (CoreAudio) HALS_IOContext_Legacy_Impl::StartIOThread: got an error from starting the IO thread, Error: 0x3C",
+        ])
+        let text = AudioSummary.render(logText: Self.log, scan: scan)
+        #expect(text.contains("音声の開始の失敗 3 行（うち 0x3C = 時間切れ 3 行）18:55:40〜18:55:54"))
+        #expect(text.contains("coreaudiod 2 行"))
+        #expect(text.contains("zoom.us 1 行"))
+        #expect(text.contains("IOProc: 1 本（取り込みだけ）"))     // parked at 18:55:01, before the first error
+        #expect(!text.contains("A8-F5"))
+    }
+
+    @Test func saysTwoIOProcsWhenTheHoldWasStillOn() {
+        let scan = AudioSummary.SystemScan(lines: [
+            "2026-12-14 18:54:59.000 E  coreaudiod[627:4b0] (CoreAudio) StartIOThread: got an error from starting the IO thread, Error: 0x3C",
+        ])
+        #expect(AudioSummary.render(logText: Self.log, scan: scan).contains("IOProc: 2 本（保持と取り込み）"))
+    }
+
+    @Test func saysWhenMacOSsLogCouldNotBeRead() {
+        let text = AudioSummary.render(logText: Self.log, scan: AudioSummary.SystemScan(failure: "log: Must be admin to run 'show'"))
+        #expect(text.contains("macOS のログ: 読めなかった（log: Must be admin"))
+    }
+
+    @Test func withoutARecordingSaysSo() {
+        let text = AudioSummary.render(logText: "2026-12-14T18:54:56.477+09:00 N [App] AutoNote started\n", scan: nil)
+        #expect(text.contains("録音の記録がありません"))
+        #expect(AudioSummary.recordingStart("") == nil)
+    }
+
+    @Test func runReadsBothLogFilesAndAsksMacOSSinceTheRecordingStarted() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "audio-summary-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root)
+        try FileManager.default.createDirectory(at: paths.logsDirectory, withIntermediateDirectories: true)
+        let lines = Self.log.split(separator: "\n")
+        try (lines.prefix(4).joined(separator: "\n") + "\n").write(to: paths.audioLogFile.appendingPathExtension("1"), atomically: true, encoding: .utf8)
+        try (lines.dropFirst(4).joined(separator: "\n") + "\n").write(to: paths.audioLogFile, atomically: true, encoding: .utf8)
+        final class Runner: DiagnosticsCommandRunning, Sendable {
+            let argv = Mutex<[String]>([])
+            func run(_ argv: [String], output: URL, timeout: Duration) async -> DiagnosticsCommandResult {
+                self.argv.withLock { $0 = argv }
+                try? Data("Timestamp               Ty Process[PID:TID]\n".utf8).write(to: output)
+                return DiagnosticsCommandResult(exitCode: 0)
+            }
+        }
+        let runner = Runner()
+        let now = try #require(ISO8601DateFormatter().date(from: "2026-12-14T10:00:00Z"))
+        let text = await AudioSummary.run(paths: paths, runner: runner, now: now)
+        #expect(text.contains("録音 20261214-1854-f025"))
+        let argv = runner.argv.withLock { $0 }
+        #expect(argv.prefix(3) == ["/usr/bin/log", "show", "--start"])
+        #expect(argv.last == AudioSummary.predicate)
+        #expect(text.contains("ほかのアプリの音声の開始の失敗・時間切れ（0x3C）は無い"))
+    }
+}

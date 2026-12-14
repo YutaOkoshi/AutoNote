@@ -145,13 +145,15 @@ extension AudioStateSnapshot {
                           subDevices: objectList(id, kAudioAggregateDevicePropertyActiveSubDeviceList))
         }
         // Read without asking first whether the property exists (a failed read says the same), and the device list
-        // only for a process that runs audio: this is read every few seconds for some forty processes.
+        // only for a process that runs audio or is a meeting app (one waiting for its audio to start shows the device
+        // it waits for, if macOS lists it then): this is read every few seconds for some forty processes.
         let processes = objectList(system, kAudioHardwarePropertyProcessObjectList).map { id in
             let input = (uint32(id, kAudioProcessPropertyIsRunningInput) ?? 0) != 0
             let output = (uint32(id, kAudioProcessPropertyIsRunningOutput) ?? 0) != 0
-            return Process(pid: int32(id, kAudioProcessPropertyPID) ?? -1, bundleID: string(id, kAudioProcessPropertyBundleID) ?? "",
+            let bundleID = string(id, kAudioProcessPropertyBundleID) ?? ""
+            return Process(pid: int32(id, kAudioProcessPropertyPID) ?? -1, bundleID: bundleID,
                            runningInput: input, runningOutput: output,
-                           devices: input || output ? objectList(id, kAudioProcessPropertyDevices) : [])
+                           devices: input || output || MeetingAppWatch.isMeetingApp(bundleID) ? objectList(id, kAudioProcessPropertyDevices) : [])
         }
         return AudioStateSnapshot(devices: devices, processes: processes,
                                   defaultInput: AudioRoute.defaultDevice(kAudioHardwarePropertyDefaultInputDevice),

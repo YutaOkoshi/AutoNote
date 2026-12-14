@@ -227,7 +227,7 @@ public actor MicrophoneSource: AudioSource {
         self.onBuffer = onBuffer
         resetRecoveryState()
         state = .running
-        Self.logger.notice("mic engine started (\(Self.describe(format), privacy: .public)) \(engine.routeDescription(), privacy: .public)")
+        Self.logger.notice("mic engine started (\(Self.describe(format), privacy: .public); input hold: \(self.holdingInput ? "on, so 2 users of the input from AutoNote" : "off", privacy: .public)) \(engine.routeDescription(), privacy: .public)")
         watchdog = makeWatchdog()
         if stopRequestedWhileStarting { await stop() }
     }
@@ -497,7 +497,7 @@ public actor MicrophoneSource: AudioSource {
             } else {
                 nextRebuildAllowedAt = now() + backoff
             }
-            Self.logger.notice("mic rebuild #\(attempt, privacy: .public) restarted the engine (\(Self.describe(format), privacy: .public))")
+            Self.logger.notice("mic rebuild #\(attempt, privacy: .public) restarted the engine (\(Self.describe(format), privacy: .public); input hold: \(self.holdingInput ? "on" : "off", privacy: .public))")
         }
     }
 

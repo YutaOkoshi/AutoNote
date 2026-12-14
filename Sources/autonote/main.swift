@@ -31,6 +31,9 @@ case .help:
     exit(0)
 case .dev(let rest):
     exit(await DevCommands.run(rest))
+case .audioSummary:
+    write(await AudioSummary.run(paths: AppPaths.resolve(environment: ProcessInfo.processInfo.environment)), to: .standardOutput)
+    exit(0)
 case .invocation(let inv):
     let env = ProcessInfo.processInfo.environment
     let client = SocketClient(
