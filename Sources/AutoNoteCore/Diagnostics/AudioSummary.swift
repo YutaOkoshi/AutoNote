@@ -12,8 +12,12 @@ public enum AudioSummary {
     public struct SystemScan: Sendable, Equatable {
         public var lines: [String]
         public var failure: String?
+        /// Where the read started when it did not go back to the recording's start (a recording over six hours).
+        public var since: Date?
 
-        public init(lines: [String] = [], failure: String? = nil) { self.lines = lines; self.failure = failure }
+        public init(lines: [String] = [], failure: String? = nil, since: Date? = nil) {
+            self.lines = lines; self.failure = failure; self.since = since
+        }
     }
 
     /// The other app's audio start that timed out (`0x3C`) or failed on the server side, and the client's own line.
@@ -68,7 +72,7 @@ public enum AudioSummary {
             out.append("録音の記録がありません（audio.log に録音の開始の行が無い）。録音を始めてから、または起きた直後に実行してください。")
             return out.joined(separator: "\n") + "\n"
         }
-        let stop = entries.first { $0.category == "devices" && $0.message.hasPrefix("recording -> idle") }
+        let stop = stopEntry(entries)
         let meeting = first.message.split(separator: ":").first.map(String.init) ?? "?"
         out.append("録音 \(meeting): 開始 \(first.clock)、" + (stop.map { "停止 \($0.clock)" } ?? "録音中（停止の行なし）")
                    + "。固まったのがこの間でなければ、別の録音を読んでいる")
@@ -117,6 +121,16 @@ public enum AudioSummary {
     }
 
     // MARK: - Pieces
+
+    /// The end of the recording: the recorder going idle from any state (recording, paused, grace), the session's
+    /// `recording stopped`, or the app quitting, whichever comes first.
+    static func stopEntry(_ entries: [Entry]) -> Entry? {
+        entries.dropFirst().first { e in
+            (e.category == "devices" && e.message.contains(" -> idle on ") && !e.message.hasSuffix(" ignored"))
+            || (e.category == "RecordingSession" && e.message.contains(": recording stopped ("))
+            || (e.category == "App" && e.message.hasPrefix("AutoNote quitting"))
+        }
+    }
 
     static func line(_ e: Entry) -> String {
         "  \(e.clock) \(clip(e.message.replacing(#/^\d{8}-\d{4}-[0-9a-z]+: /#, with: "")))"
@@ -189,7 +203,12 @@ public enum AudioSummary {
     static func holdTimeline(_ entries: [Entry], stop: Entry?) -> [Step] {
         var steps: [Step] = []
         func add(_ e: Entry, _ count: Int, _ note: String) {
-            if let last = steps.last, last.count == count { return }
+            if let last = steps.last, last.count == count {
+                // `hold released` is written just before `parked`, `hold started` just before `taken again`:
+                // the later line says why.
+                if !note.isEmpty, e.date.timeIntervalSince(last.date) <= 1 { steps[steps.count - 1].note = note }
+                return
+            }
             steps.append(Step(date: e.date, clock: e.clock, count: count, note: note))
         }
         for e in entries where e.category == "MicrophoneSource" {
@@ -217,14 +236,14 @@ public enum AudioSummary {
         return String(message[message.index(after: open)..<close])
     }
 
-    /// `<meeting>: process opened audio: us.zoom.xos pid 4242 …` (also `changed` and `closed audio`), when it is about
-    /// an input or a device (a change of output alone is left out).
+    /// `<meeting>: process opened audio: us.zoom.xos pid 4242 …` and `closed audio`, and `changed` when it is about an
+    /// input (a change of output alone is left out).
     static func isMeetingProcessLine(_ message: String) -> Bool {
         for marker in ["process opened audio: ", "process changed: ", "process closed audio: "] {
             if let r = message.range(of: marker) {
                 let id = message[r.upperBound...].prefix { $0 != " " }
                 let now = message.components(separatedBy: " (was: ").first ?? message
-                return MeetingAppWatch.isMeetingApp(String(id)) && (now.contains("input") || now.contains(" on #") || marker.contains("closed"))
+                return MeetingAppWatch.isMeetingApp(String(id)) && (now.contains("input") || !marker.contains("changed"))
             }
         }
         return false
@@ -241,40 +260,72 @@ public enum AudioSummary {
         let span = "録音（\(start.clock)〜\(stop?.clock ?? "録音中")）"
         guard let scan else { return ["macOS のログ: 読んでいない"] }
         let all = scan.lines.compactMap(SystemHit.init)
-        let during = all.filter { hit in stop.map { hit.date <= $0.date.addingTimeInterval(3) } ?? true }
-        let after = all.count - during.count
+        let before = all.filter { $0.date < start.date }.count
+        let during = all.filter { hit in hit.date >= start.date && (stop.map { hit.date <= $0.date.addingTimeInterval(3) } ?? true) }
+        let after = all.count - during.count - before
+        var outside: [String] = []
+        if before > 0 { outside.append("録音の開始の前に \(before) 行") }
+        if after > 0 { outside.append("録音の停止のあとに \(after) 行") }
+        let outsideNote = outside.isEmpty ? "" : "（" + outside.joined(separator: "、") + "）"
         var out: [String] = []
+        if let since = scan.since, since > start.date.addingTimeInterval(1) {
+            out.append("macOS のログ: 録音が長いので \(clock(since)) 以降だけ読んだ（それより前の失敗は数えていない）")
+        }
         if let failure = scan.failure {
-            out.append("macOS のログ: " + (during.isEmpty ? "読めなかった" : "途中まで読めた") + "（\(clip(failure, 80))）")
-            if during.isEmpty {
+            out.append("macOS のログ: " + (all.isEmpty ? "読めなかった" : "途中まで読めた") + "（\(clip(failure, 80))）")
+            if all.isEmpty {
                 out.append("判定: macOS のログが読めないので、固まった時刻を上の「IOProc の本数」の行と照らす")
                 return out
             }
         }
         guard let firstHit = during.first, let lastHit = during.last else {
-            out.append("macOS のログ: \(span)の間に、音声の開始の失敗・時間切れ（0x3C）は無い" + (after > 0 ? "（録音の停止のあとに \(after) 行）" : ""))
+            out.append("macOS のログ: \(span)の間に、音声の開始の失敗・時間切れ（0x3C）は無い" + outsideNote)
             out.append("判定: この\(span)の間に、音声の開始が macOS の中で止まった記録は無い")
             return out
         }
         let byProcess = Dictionary(grouping: during, by: \.process).map { "\($0.key) \($0.value.count) 行" }.sorted()
         let timeouts = during.filter { $0.message.contains("0x3C") }.count
         out.append("macOS のログ: \(span)の間に音声の開始の失敗 \(during.count) 行（うち 0x3C = 時間切れ \(timeouts) 行）\(firstHit.clock)〜\(lastHit.clock): "
-                   + byProcess.joined(separator: ", ") + (after > 0 ? "（停止のあとに さらに \(after) 行）" : ""))
+                   + byProcess.joined(separator: ", ") + outsideNote)
         out += during.prefix(2).map { "  \($0.clock) \($0.process): \($0.message)" }
-        let count: String
-        if let step = timeline.last(where: { $0.date <= firstHit.date }) {
-            count = step.count == 2 ? "2 本（保持と取り込み）" : step.count == 1 ? "1 本（取り込みだけ）" : "0 本（録音の停止のあと）"
-        } else if timeline.isEmpty {
-            count = engine == .unknown ? "不明" : "1 本（取り込みだけ。Bluetooth の保持なし）"
+
+        // How many IOProcs AutoNote had open at each failure (nil: none yet, before AutoNote started the microphone).
+        func count(at date: Date) -> Int? {
+            if let step = timeline.last(where: { $0.date <= date }) { return step.count }
+            return timeline.isEmpty && engine != .unknown ? 1 : nil
+        }
+        let counts = during.map { count(at: $0.date) }
+        let two = counts.filter { $0 == 2 }.count, one = counts.filter { $0 == 1 }.count
+        let none = counts.filter { $0 == nil || $0 == 0 }.count
+        var tally: [String] = []
+        if one > 0 { tally.append("1 本のとき \(one) 行") }
+        if two > 0 { tally.append("2 本のとき \(two) 行") }
+        if none > 0 { tally.append("AutoNote がマイクを開いていないとき \(none) 行") }
+        out.append("失敗の時刻に AutoNote がマイクに開いていた IOProc: " + tally.joined(separator: "・")
+                   + (timeline.isEmpty && engine != .unknown ? "（Bluetooth の保持なし。取り込みだけ）" : ""))
+
+        let clients = Set(during.map(\.process)).subtracting(["coreaudiod"]).sorted()
+        let who = clients.isEmpty ? "どのアプリの開始かは macOS のログからは分からない（coreaudiod の行だけ）" : "開始できなかったアプリ: " + clients.joined(separator: ", ")
+        let reading: String
+        if one > 0 {
+            reading = "1 本のときにも失敗している（0.8.7 の対処では止まっていない）"
+        } else if two > 0 {
+            reading = "失敗は 2 本のとき（保持と取り込み）だけ"
         } else {
-            count = "まだ開いていない（マイクの開始より前）"
+            reading = "失敗は AutoNote がマイクを開いていないときだけ（AutoNote とは別の原因）"
         }
         let nearRebuild = rebuilds.last { $0.date <= firstHit.date && firstHit.date.timeIntervalSince($0.date) <= 10 }
-        out.append("判定: \(span)の間に、音声の開始が macOS の中で失敗・時間切れになっている（\(byProcess.map { $0.split(separator: " ").first.map(String.init) ?? $0 }.joined(separator: ", "))）。"
-                   + "最初の \(firstHit.clock) に AutoNote がマイクに開いていた IOProc: \(count)"
-                   + (nearRebuild.map { "。その \(Int(firstHit.date.timeIntervalSince($0.date).rounded())) 秒前にマイクの作り直し（\(clip(reason(of: $0.message), 40))）" } ?? "")
+        out.append("判定: \(span)の間に、音声の開始が macOS の中で失敗・時間切れになっている。\(who)。\(reading)"
+                   + (nearRebuild.map { "。最初の失敗 \(firstHit.clock) の \(Int(firstHit.date.timeIntervalSince($0.date).rounded())) 秒前にマイクの作り直し（\(clip(reason(of: $0.message), 40))）" } ?? "")
                    + (engine == .avWithVoiceProcessing ? "。エコー除去ありの構成（対処の対象外）" : ""))
         return out
+    }
+
+    static func clock(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "HH:mm:ss"
+        return f.string(from: date)
     }
 
     /// One `log show --style compact` line: `2026-12-14 18:49:31.791 Df coreaudiod[627:4b08b67] (CoreAudio) message`.
@@ -324,10 +375,11 @@ public enum AudioSummary {
         var scan: SystemScan?
         let (entries, found) = latestRecording(text)
         if found, let start = entries.first?.date {
-            let stop = entries.first { $0.category == "devices" && $0.message.hasPrefix("recording -> idle") }?.date
+            let stop = stopEntry(entries)?.date
             let since = max(start, now.addingTimeInterval(-6 * 3600)).addingTimeInterval(-5)
             progress("macOS のログを読んでいます（最大 90 秒）…")
             scan = await systemScan(since: since, until: stop.map { $0.addingTimeInterval(60) }, runner: runner)
+            if since > start { scan?.since = since.addingTimeInterval(5) }
         }
         return render(logText: text, scan: scan)
     }
