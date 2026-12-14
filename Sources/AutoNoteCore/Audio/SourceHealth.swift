@@ -61,6 +61,9 @@ public final class SourceHealth: Sendable {
         var paused = false
         var windowCallbacks = 0
         var windowNonZero = false
+        /// Polls of "is another process playing" in the current window: how many, and whether any said yes.
+        var windowPolls = 0
+        var windowOthersPlaying = false
         var failureObserver: (@Sendable (String) -> Void)?
         var recoveryObserver: (@Sendable () -> Void)?
         var failure: String?
@@ -97,6 +100,8 @@ public final class SourceHealth: Sendable {
     public func recordOutputPoll(at seconds: Double, othersPlaying: Bool) {
         state.withLock { s in
             s.polled = true
+            s.windowPolls += 1
+            if othersPlaying { s.windowOthersPlaying = true }
             guard seconds.isFinite, seconds >= 0 else { return }
             let i = min(Self.maxSeconds - 1, Int(seconds.rounded(.down)))
             if s.seconds.count <= i { s.seconds.append(contentsOf: repeatElement(0, count: i + 1 - s.seconds.count)) }
@@ -123,16 +128,27 @@ public final class SourceHealth: Sendable {
     public enum WindowState: String, Sendable {
         case normal
         case allZero = "all_zero"
+        /// No callback, and another process was playing (or nobody looked): the tap may have gone deaf.
         case noCallbacks = "no_callbacks"
+        /// No callback, and every look in the window saw no other process playing. A tap-only aggregate gets no IO
+        /// cycle while nothing plays, so this is the expected idle state of the system track, not a fault.
+        case nobodyPlaying = "nobody_playing"
     }
 
     /// Callbacks since the previous call, the state of that window, and the state before it when the two differ (a
     /// track starts out `normal`); resets the window. Kept here, not in the drain, so it carries across a rebuild's
-    /// new drain.
+    /// new drain. A window without callbacks is `nobodyPlaying` when polls ran in it (`recordOutputPoll`) and none saw
+    /// another process playing; otherwise `noCallbacks`.
     public func closeWindow() -> (callbacks: Int, state: WindowState, changedFrom: WindowState?) {
         state.withLock { s in
-            defer { s.windowCallbacks = 0; s.windowNonZero = false }
-            let now: WindowState = s.windowCallbacks == 0 ? .noCallbacks : (s.windowNonZero ? .normal : .allZero)
+            defer { s.windowCallbacks = 0; s.windowNonZero = false; s.windowPolls = 0; s.windowOthersPlaying = false }
+            let now: WindowState = if s.windowCallbacks > 0 {
+                s.windowNonZero ? .normal : .allZero
+            } else if s.windowPolls > 0 && !s.windowOthersPlaying {
+                .nobodyPlaying
+            } else {
+                .noCallbacks
+            }
             let before = s.windowState
             s.windowState = now
             return (s.windowCallbacks, now, now == before ? nil : before)
