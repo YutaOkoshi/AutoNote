@@ -94,6 +94,8 @@ EOF
 
 GENERATOR=()
 command -v ninja >/dev/null && GENERATOR=(-G Ninja)
+# GENERATOR は ninja の無い Mac で空になる。macOS 既定の bash 3.2 は set -u のもとで空の配列の "${A[@]}" を
+# unbound variable で落とすので、展開は ${GENERATOR[@]+"${GENERATOR[@]}"} と書く
 
 # 上流 build-xcframework.sh の macOS 用オプション（Xcode 用の属性とデバッグ情報 -g は除く）
 COMMON_CMAKE_ARGS=(
@@ -134,7 +136,7 @@ build_arch() {
     local dir="${BUILD_ROOT}/${arch}"
     log "${arch} をビルド（${dir}/、-j${JOBS}）"
     rm -rf "${dir}"
-    cmake -B "${dir}" "${GENERATOR[@]}" "${COMMON_CMAKE_ARGS[@]}" -DCMAKE_OSX_ARCHITECTURES="${arch}" "$@" -S "${SUPER}"
+    cmake -B "${dir}" ${GENERATOR[@]+"${GENERATOR[@]}"} "${COMMON_CMAKE_ARGS[@]}" -DCMAKE_OSX_ARCHITECTURES="${arch}" "$@" -S "${SUPER}"
     cmake --build "${dir}" --config Release -j "${JOBS}" --target whisper parakeet llama
 
     # ggml は llama/ggml/ の 1 組だけ（whisper/ggml/ はできない。できていたら二重リンクになるので止まる）
