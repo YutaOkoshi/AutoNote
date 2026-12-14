@@ -21,6 +21,8 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     private var _notificationsPosted = 0
     private var handler: (@Sendable () -> Void)?
     private var ring: AudioRingBuffer?
+    private var _keepsInputOpenWhenRunning = false
+    private var _onStop: (@Sendable () -> Void)?
 
     public init() {}
 
@@ -102,7 +104,20 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
         }
     }
 
+    /// Whether it plays the HAL IOProc engine (`keepsInputOpen` while running). Default false (`AVAudioEngine`).
+    public var keepsInputOpenWhenRunning: Bool {
+        get { lock.withLock { _keepsInputOpenWhenRunning } }
+        set { lock.withLock { _keepsInputOpenWhenRunning = newValue } }
+    }
+    public var keepsInputOpen: Bool { lock.withLock { _keepsInputOpenWhenRunning && _isRunning } }
+    /// Called at the start of every `stop` (on the caller's thread), to see what else held the input at that moment.
+    public var onStop: (@Sendable () -> Void)? {
+        get { lock.withLock { _onStop } }
+        set { lock.withLock { _onStop = newValue } }
+    }
+
     public func stop() {
+        lock.withLock { _onStop }?()
         stopHold.wait()
         lock.withLock { ring = nil; _isStopped = true; _isRunning = false }
     }

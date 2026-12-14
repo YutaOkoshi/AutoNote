@@ -335,6 +335,87 @@ func feed(_ engine: FakeMicrophoneEngine, host: FakeHostClock, from: Double) -> 
     }
 }
 
+/// With the HAL IOProc engine the hold is parked once input flows (one IOProc on the headset, not two) and taken again
+/// at the start of a rebuild, before the engine stops.
+@Suite struct MicrophoneInputHoldParkTests {
+    private let time = StepClock()
+
+    private func source(_ engine: FakeMicrophoneEngine, _ clock: MeetingClock, _ hold: FakeMicrophoneInputHold,
+                        parkAfter: Duration? = .milliseconds(300)) -> MicrophoneSource {
+        var policy = micRecoveryTestPolicy
+        policy.holdSettle = .milliseconds(20)
+        policy.holdParkAfter = parkAfter
+        return MicrophoneSource(deviceUID: nil, clock: clock, permission: FakeMicrophonePermission(.authorized), engine: engine,
+                                lookup: FakeDeviceLookup(), policy: policy, inputHold: hold, now: time.now)
+    }
+
+    @Test func parksTheHoldOnceInputFlowsWhenTheEngineKeepsTheInputOpen() async throws {
+        let host = FakeHostClock()
+        let engine = FakeMicrophoneEngine(); engine.keepsInputOpenWhenRunning = true
+        let hold = FakeMicrophoneInputHold()
+        let src = source(engine, .fake(host), hold)
+        try await src.start { _ in }
+        #expect(hold.isHeld)
+        let feeder = feed(engine, host: host, from: 0)
+        defer { feeder.cancel() }
+        #expect(await reach(time, src, fed: engine) { !hold.isHeld })
+        #expect(hold.releaseCount == 1)
+        #expect(engine.isRunning)
+        #expect(engine.startCount == 1)     // parking touches nothing else
+        await src.stop()
+        #expect(hold.releaseCount == 1)     // nothing more to release
+        #expect(hold.holdCount == 1)
+    }
+
+    @Test func keepsTheHoldWithAnEngineThatDoesNotKeepTheInputOpen() async throws {
+        let host = FakeHostClock()
+        let engine = FakeMicrophoneEngine()   // AVAudioEngine: may stop itself on a configuration change
+        let hold = FakeMicrophoneInputHold()
+        let src = source(engine, .fake(host), hold)
+        try await src.start { _ in }
+        let feeder = feed(engine, host: host, from: 0)
+        defer { feeder.cancel() }
+        await pass(.seconds(2), time, src, fed: engine)
+        #expect(hold.isHeld)
+        #expect(hold.releaseCount == 0)
+        await src.stop()
+    }
+
+    @Test func noParkingWhenThePolicySaysSo() async throws {
+        let host = FakeHostClock()
+        let engine = FakeMicrophoneEngine(); engine.keepsInputOpenWhenRunning = true
+        let hold = FakeMicrophoneInputHold()
+        let src = source(engine, .fake(host), hold, parkAfter: nil)
+        try await src.start { _ in }
+        let feeder = feed(engine, host: host, from: 0)
+        defer { feeder.cancel() }
+        await pass(.seconds(2), time, src, fed: engine)
+        #expect(hold.isHeld)
+        await src.stop()
+    }
+
+    @Test func aRebuildTakesTheHoldAgainBeforeTheEngineStops() async throws {
+        let host = FakeHostClock()
+        let engine = FakeMicrophoneEngine(); engine.keepsInputOpenWhenRunning = true
+        let hold = FakeMicrophoneInputHold()
+        let heldAtStop = Mutex<[Bool]>([])
+        engine.onStop = { heldAtStop.withLock { $0.append(hold.isHeld) } }
+        let src = source(engine, .fake(host), hold)
+        try await src.start { _ in }
+        let feeder = feed(engine, host: host, from: 0)
+        defer { feeder.cancel() }
+        #expect(await reach(time, src, fed: engine) { !hold.isHeld })
+        engine.simulateConfigurationChange(stopEngine: false, newFormat: InputFormat(sampleRate: 24_000, channels: 1))
+        #expect(await reach(time, src, fed: engine) { engine.startCount == 2 && engine.isRunning })
+        #expect(heldAtStop.withLock { $0 } == [true])    // the rebuild's stop found the hold taken again
+        #expect(hold.holdCount == 2)
+        #expect(await reach(time, src, fed: engine) { !hold.isHeld })   // and parks it again once input flows
+        await src.stop()
+        #expect(!hold.isHeld)
+        #expect(hold.holdCount == hold.releaseCount)
+    }
+}
+
 /// REVIEW.md follow-ups on the recovery loop (L1, L6, L7, M2).
 @Suite struct MicrophoneRecoveryReviewTests {
     private let time = StepClock()

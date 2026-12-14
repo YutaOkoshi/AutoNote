@@ -72,6 +72,8 @@ private func inv(_ c: IPCCommand, json: Bool = false, args: IPCArgs = IPCArgs())
         #expect(try CLIParser.parse(["-h"], cwd: cwd) == .help)
         #expect(try CLIParser.parse(["help"], cwd: cwd) == .help)
         #expect(try CLIParser.parse(["dev", "render-fixture", "--out", "/tmp/o"], cwd: cwd) == .dev(["render-fixture", "--out", "/tmp/o"]))
+        #expect(try CLIParser.parse(["audio-summary"], cwd: cwd) == .audioSummary)
+        #expect(throws: CLIUsageError.self) { try CLIParser.parse(["audio-summary", "x"], cwd: cwd) }
     }
 
     // Bad argument shapes throw CLIUsageError.
