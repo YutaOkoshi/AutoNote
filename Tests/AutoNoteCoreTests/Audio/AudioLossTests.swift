@@ -121,6 +121,57 @@ import AutoNoteTestSupport
         #expect(w.state == .normal && w.changedFrom == .noCallbacks)
     }
 
+    /// A tap-only aggregate gets no IO cycle while nothing plays: a window without callbacks in which every poll saw
+    /// nobody playing is `nobody_playing`, not the `no_callbacks` that points at a deaf tap.
+    @Test func aWindowWithoutCallbacksWhileNobodyPlaysIsNotNoCallbacks() {
+        let h = SourceHealth()
+        for t in [0.0, 2.5, 5.0, 7.5] { h.recordOutputPoll(at: t, othersPlaying: false) }
+        var w = h.closeWindow()
+        #expect(w.callbacks == 0 && w.state == .nobodyPlaying && w.changedFrom == .normal)
+        for t in [10.0, 12.5] { h.recordOutputPoll(at: t, othersPlaying: false) }
+        w = h.closeWindow()
+        #expect(w.state == .nobodyPlaying && w.changedFrom == nil)
+    }
+
+    @Test func aWindowWithoutCallbacksWhileAnotherProcessPlaysIsNoCallbacks() {
+        let h = SourceHealth()
+        for t in [0.0, 2.5, 5.0] { h.recordOutputPoll(at: t, othersPlaying: true) }
+        let w = h.closeWindow()
+        #expect(w.callbacks == 0 && w.state == .noCallbacks && w.changedFrom == .normal)
+    }
+
+    /// One poll that saw playback is enough: the tap should have had a cycle then.
+    @Test func aWindowInWhichPlaybackStartsWithoutCallbacksIsNoCallbacks() {
+        let h = SourceHealth()
+        h.recordOutputPoll(at: 0, othersPlaying: false)
+        h.recordOutputPoll(at: 2.5, othersPlaying: false)
+        h.recordOutputPoll(at: 5, othersPlaying: true)
+        h.recordOutputPoll(at: 7.5, othersPlaying: false)
+        #expect(h.closeWindow().state == .noCallbacks)
+    }
+
+    /// Nobody playing → playback starts and callbacks come → playback starts but no callbacks → nobody playing again.
+    @Test func theWindowStateFollowsPlaybackStartingAndStopping() {
+        let h = SourceHealth()
+        h.recordOutputPoll(at: 1, othersPlaying: false)
+        var w = h.closeWindow()
+        #expect(w.state == .nobodyPlaying && w.changedFrom == .normal)
+        h.recordOutputPoll(at: 11, othersPlaying: true)
+        h.recordCallback(start: 11, duration: 1, nonZero: true)
+        w = h.closeWindow()
+        #expect(w.state == .normal && w.changedFrom == .nobodyPlaying)
+        h.recordOutputPoll(at: 21, othersPlaying: true)
+        w = h.closeWindow()
+        #expect(w.state == .noCallbacks && w.changedFrom == .normal)
+        h.recordOutputPoll(at: 31, othersPlaying: false)
+        w = h.closeWindow()
+        #expect(w.state == .nobodyPlaying && w.changedFrom == .noCallbacks)
+        // The poll counts reset with the window: an unpolled window (a microphone, or a watchdog that did not get to
+        // look) stays `no_callbacks`, as before.
+        w = h.closeWindow()
+        #expect(w.state == .noCallbacks && w.changedFrom == .nobodyPlaying)
+    }
+
     @Test func theNewFieldsAreOptionalInJSON() throws {
         let old = TrackHealth(track: .system, noCallbackSeconds: 3, zeroSeconds: 4, restarts: 1, callbacks: 9)
         let oldJSON = String(decoding: try AutoNoteJSON.encoder().encode(old), as: UTF8.self)
