@@ -3,10 +3,10 @@
 #
 # 使い方: scripts/zoom-hang-check.sh [--mode auto|tap|idle|recording] [--out DIR] [--yes]
 #   --mode tap        いちばん疑わしい原因（システム音声の tap の auto-start）の有無だけを比べる。内蔵マイクだけを使い、
-#                     ヘッドセットは要らない（5 通り、約 1 分。止まる Mac では 2 分ほど）。何も鳴っていないときに回す
-#   --mode idle       AutoNote が録音していないときに回す。AutoNote の役を試験プログラムがする（5 通り、約 3 分）
+#                     ヘッドセットは要らない（5 通り、約 2 分。止まる Mac では 3 分ほど）。何も鳴っていないときに回す
+#   --mode idle       AutoNote が録音していないときに回す。AutoNote の役を試験プログラムがする（5 通り、約 4 分）
 #   --mode recording  AutoNote が Bluetooth のマイクで録音しているときに回す。録音中の AutoNote に対して、別のアプリの役が
-#                     同じマイクを開く（6 通り、約 1 分。録音の音が数秒途切れることがある）
+#                     同じマイクを開く（6 通り、約 2 分。録音の音が数秒途切れることがある）
 #   --mode auto       （既定）AutoNote が録音中なら recording、そうでなければ idle
 #   --out             結果の置き場所（既定 ~/autonote-zoom-hang-check-<日時>）。summary.txt が持ち出す短いまとめ
 #   --yes             始める前の確認（Enter）を飛ばす
@@ -76,7 +76,7 @@ elif [ -z "$BT_LINE" ]; then
     sed 's/^\(#[0-9]*\) .* bt=/\1 bt=/' "$OUT/raw/devices.txt" >&2; exit 75
 fi
 
-if [ "$MODE" = idle ]; then MINUTES="約 3 分"; else MINUTES="約 1 分"; fi
+case "$MODE" in idle) MINUTES="約 4 分" ;; *) MINUTES="約 2 分" ;; esac
 if [ "$MODE" = tap ]; then
     MIC_NOTE="内蔵マイクを $MINUTES 使います。止まる Mac では、1 回につき最大 16 秒、ほかのアプリもマイクを始められません（すぐ外します）。"
 else
@@ -110,8 +110,17 @@ if [ "$YES" -eq 0 ]; then printf "Enter で始めます: "; read -r _; fi
 /usr/bin/log stream --style compact --predicate 'process == "coreaudiod" OR process == "zoom-hang-probe"' > "$OUT/raw/syslog.txt" 2>&1 &
 LOGPID=$!
 HOLDPID=""
+# 片付けの呼び出しが戻らなければ強制終了する（残った tap は、プロセスが消えれば macOS が外す）
+stop_hold() {
+    [ -n "$HOLDPID" ] || return 0
+    local pid="$HOLDPID" i=0; HOLDPID=""
+    kill "$pid" 2>/dev/null
+    while [ $i -lt 25 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.2; i=$((i+1)); done
+    kill -9 "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+}
 cleanup() {
-    [ -n "$HOLDPID" ] && kill "$HOLDPID" 2>/dev/null
+    stop_hold
     kill "$LOGPID" 2>/dev/null
 }
 trap cleanup EXIT
@@ -119,8 +128,10 @@ trap 'echo "中断しました"; exit 130' INT TERM
 sleep 1
 
 ROWS="$OUT/raw/rows.txt"; : > "$ROWS"
-RUN=3; TIMEOUT=30
-if [ "$MODE" = tap ]; then RUN=1; TIMEOUT=16; fi   # macOS の時間切れは 14 秒
+# マイクは 1 回 5 秒以上開き、次まで 6 秒あける。1 秒ほどの開け閉めを続けていた最中に、macOS 27.3 がカーネルパニックで落ちた
+# ことがある（2026-12-16。画面の「マイク使用中」の印を描く部品。因果は確かめていない）。縮めない・回数を増やさない
+RUN=5; GAP=6; TIMEOUT=30
+if [ "$MODE" = tap ]; then TIMEOUT=16; fi   # macOS の時間切れは 14 秒
 # 1 回の「別のアプリの役」: シナリオ名, AutoNote 側の説明, start の引数…
 other() {
     local name="$1" holder="$2"; shift 2
@@ -138,6 +149,7 @@ other() {
     printf '%s|%s|%s|%s|%s|%s\n' "$name" "$holder" "$*" "$status" "${secs:-?}" "$x3c" >> "$ROWS"
     printf '  %-22s %-34s -> %s (%s s, 0x3C %s 行)\n' "$name" "$*" "$status" "${secs:-?}" "$x3c"
     echo "$nz" >> "$OUT/raw/nonzero.txt"
+    [ -n "$HOLDPID" ] || sleep "$GAP"
 }
 # AutoNote の役を開いて READY を待つ
 hold() {
@@ -148,7 +160,7 @@ hold() {
     while [ $i -lt 100 ] && ! grep -q "HOLD READY" "$f" 2>/dev/null; do sleep 0.3; i=$((i+1)); done
     grep -E "AudioDeviceStart" "$f" | sed -e 's/; #.*//' -e 's/^/    /'
 }
-unhold() { [ -n "$HOLDPID" ] && kill "$HOLDPID" 2>/dev/null; wait "$HOLDPID" 2>/dev/null; HOLDPID=""; sleep 3; }
+unhold() { stop_hold; sleep "$GAP"; }
 
 # tap が音のデータを受け取った回数（1 秒あたり。片付けの行にも tap=<終了コード> があるので、回数の行だけを読む）
 tap_rate() { grep 'callbacks/s' "$OUT/raw/$1-hold.txt" | grep -o ' tap=[0-9]*' | tail -1 | cut -d= -f2; }
