@@ -60,7 +60,8 @@ if ! swiftc -O -suppress-warnings "$ROOT/scripts/zoom-hang-probe.swift" -o "$PRO
     fi
 fi
 "$PROBE" list > "$OUT/raw/devices.txt" 2>&1
-BT_LINE="$(grep ' bt=true in=[1-9]' "$OUT/raw/devices.txt" | head -1)"
+# 機器の名前には持ち主の名前が付いていることがあるので、まとめと画面には番号とレートだけを出す（名前は raw/ に残る）
+BT_LINE="$(grep ' bt=true in=[1-9]' "$OUT/raw/devices.txt" | head -1 | sed 's/^\(#[0-9]*\) .* bt=true /\1 /')"
 PLAYING="$("$PROBE" playing | tr '\n' ' ')"
 if [ "$MODE" = tap ]; then
     # 会議中に回さない: どれかの入力が動いていたら止める
@@ -72,7 +73,7 @@ if [ "$MODE" = tap ]; then
     fi
 elif [ -z "$BT_LINE" ]; then
     echo "Bluetooth のマイク（入力のある Bluetooth の機器）が見つかりません。ヘッドセットをつないでから回してください" >&2
-    cat "$OUT/raw/devices.txt" >&2; exit 75
+    sed 's/^\(#[0-9]*\) .* bt=/\1 bt=/' "$OUT/raw/devices.txt" >&2; exit 75
 fi
 
 if [ "$MODE" = idle ]; then MINUTES="約 3 分"; else MINUTES="約 1 分"; fi
@@ -145,7 +146,7 @@ hold() {
     HOLDPID=$!
     local i=0
     while [ $i -lt 100 ] && ! grep -q "HOLD READY" "$f" 2>/dev/null; do sleep 0.3; i=$((i+1)); done
-    grep -E "AudioDeviceStart" "$f" | sed 's/^/    /'
+    grep -E "AudioDeviceStart" "$f" | sed -e 's/; #.*//' -e 's/^/    /'
 }
 unhold() { [ -n "$HOLDPID" ] && kill "$HOLDPID" 2>/dev/null; wait "$HOLDPID" 2>/dev/null; HOLDPID=""; sleep 3; }
 
@@ -157,6 +158,11 @@ if [ "$MODE" = tap ]; then
         local name="$1" what="$2"; shift 2
         hold "$name" --device builtin "$@"; sleep 3
         local rate; rate="$(tap_rate "$name")"
+        if ! grep -q READY "$OUT/raw/$name-hold.txt" || ! kill -0 "$HOLDPID" 2>/dev/null; then
+            printf '%s|%s|%s|%s|%s|%s\n' "$name" "$what" "-" "準備の失敗" "?" 0 >> "$ROWS"
+            printf '  %-22s AutoNote の役を作れなかった（raw/%s-hold.txt）\n' "$name" "$name"
+            unhold; return
+        fi
         other "$name" "$what$([ -n "$rate" ] && echo "、tap は毎秒 $rate 回")" --device builtin --api ioproc
         unhold
     }
@@ -239,10 +245,21 @@ done < "$ROWS"
         echo "AutoNote の判定（autonote audio-summary。全文は audio-summary.txt）:"
         grep -E "^(マイクのエンジン|AutoNote がマイクに開いた|システム音声の tap|macOS のログ|失敗の時刻に|判定)" "$OUT/audio-summary.txt" | sed 's/^/  /'
     fi
-    if [ "$MODE" = tap ] && [ "$STUCK" -gt 0 ]; then
-        echo "判定: 開始できなかったのは: $(awk -F'|' '$4 == "STUCK" {printf "%s ", $1}' "$ROWS")（T2・T4 だけなら、tap の auto-start が原因で、0.8.8 の作り T5 では起きない）"
-    elif [ "$MODE" = tap ] && [ "$(tap_rate T2-tap-auto)" != 0 ]; then
-        echo "判定: 音を出しているプロセスがあり、auto-start の tap が始まってしまった（${PLAYING:-始める前は無し }）。この回では比べられない。音を出すアプリ・タブを閉じてもう一度回す"
+    # tap モードで「止まった」= 戻らない・失敗・10 秒以上・0x3C の行がある、のどれか（macOS の時間切れは 14 秒で、エラーで戻ることも、あとから成功することもありうる）
+    BLOCKED=""; UNREADY=""; RATES=""
+    if [ "$MODE" = tap ]; then
+        UNREADY="$(awk -F'|' '$4 == "準備の失敗" {printf "%s ", $1}' "$ROWS")"
+        BLOCKED="$(awk -F'|' '$4 != "準備の失敗" && ($4 != "0" || $5 + 0 >= 10 || $6 + 0 > 0) {printf "%s ", $1}' "$ROWS")"
+        # 比べられるのは、auto-start ありの tap が始まっておらず（0 回）、なしの tap が動いているとき
+        for t in T2-tap-auto T4-auto; do [ "$(tap_rate $t)" = 0 ] || RATES="$RATES$t "; done
+        for t in T3-tap-plain T5-plain; do [ "$(tap_rate $t)" != 0 ] || RATES="$RATES$t "; done
+    fi
+    if [ "$MODE" = tap ] && [ -n "$UNREADY" ]; then
+        echo "判定: AutoNote の役を作れない回があった（${UNREADY}）。この回では比べられない${BLOCKED:+。止まった回: $BLOCKED}"
+    elif [ "$MODE" = tap ] && [ -n "$BLOCKED" ]; then
+        echo "判定: 止まったのは: ${BLOCKED}（T2・T4 だけなら、tap の auto-start が原因で、0.8.8 の作り T5 では起きない）"
+    elif [ "$MODE" = tap ] && [ -n "$RATES" ]; then
+        echo "判定: tap の状態が試験の形になっていない（${RATES}）。この回では比べられない。音を出していたプロセス: ${PLAYING}。音を出すアプリ・タブを閉じてもう一度回す"
     elif [ "$STUCK" -gt 0 ] || [ "$X3C" -gt 0 ]; then
         echo "判定: 時間切れが起きた。どのシナリオかを docs/zoom-hang-check.md の表で読む"
     elif [ "$SLOW" -gt 0 ] || [ "$FAIL" -gt 0 ]; then
