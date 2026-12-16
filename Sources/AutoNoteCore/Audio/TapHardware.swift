@@ -36,7 +36,8 @@ public protocol TapHardware: Sendable {
     /// Whether some process other than this one and other than `excludingBundleIDs` runs audio output right now
     /// (what the tap would pick up). nil when the system does not tell. Read-only; called a few times a second.
     func otherProcessIsPlayingAudio(excludingBundleIDs: [String]) -> Bool?
-    /// The same for audio input: some other process runs a microphone, or is waiting for its start. Read-only.
+    /// The same for audio input: some other process runs a microphone. One whose start hangs counts too: the log of the
+    /// Mac where Zoom hung has it as "running input" all along (the header does not say so). Read-only.
     func otherProcessIsRunningInput(excludingBundleIDs: [String]) -> Bool?
     /// Something that changes when the default output device does (its UID); nil when unknown. Read-only; called a
     /// few times a second.

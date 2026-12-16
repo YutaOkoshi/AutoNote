@@ -362,7 +362,48 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         #expect(await src.finishedRebuilds == 1)                 // not at once
         host.advance(2.1)
         #expect(await rebuilt(src, 2))
+        hw.streamFormat = formats[1]
+        host.advance(2.1); await settle(src)
+        #expect(await src.finishedRebuilds == 2)                 // and further apart each time
+        host.advance(2)
+        #expect(await rebuilt(src, 3))
         await src.stop()
+    }
+
+    /// The aggregate's stream cannot be read before the tap runs, so the bring-up takes the tap's own format. The
+    /// rebuild is for the format that was seen, not for what a fresh aggregate says: one, not one every two seconds.
+    @Test func aFormatThatShowsOnlyAfterTheStartTakesOneRebuild() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        hw.streamFormatWaitsForStart = true
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        let src = source(hw, host)
+        try await src.start { _ in }
+        #expect(await rebuilt(src, 1))
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 1)
+        await src.stop()
+    }
+
+    /// A tap that was delivering is down because the rebuild for its new format failed: it is tried again soon (a
+    /// headset between two profiles), not after the zeros' long waits, and without using up the zeros' rebuilds.
+    @Test func aFailedRebuildForTheFormatIsTriedAgainSoon() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        hw.streamFormat = FakeTapHardware.float32(rate: 48_000, channels: 2)
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        hw.failOn = "createAggregate"
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        #expect(await rebuilt(src, 1))
+        host.advance(0.6)
+        #expect(await rebuilt(src, 2))
+        hw.failOn = nil
+        host.advance(1.1)
+        #expect(await rebuilt(src, 3))                           // up again
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 3)
+        await src.stop()
+        #expect(hw.calls.filter { $0 == "createTap" }.count == hw.calls.filter { $0 == "destroyTap" }.count)
     }
 
     @Test func anUnknownAnswerAboutOtherProcessesNeverRebuilds() async throws {

@@ -12,6 +12,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     private var _startDelay: Duration = .zero
     private var _format: AudioStreamBasicDescription
     private var _streamFormat: AudioStreamBasicDescription?
+    private var _streamFormatWaitsForStart = false
+    private var _running = false
     private var _othersPlaying: Bool?
     private var _othersRunningInput: Bool?
     private var _inputQuestions = 0
@@ -25,6 +27,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     public let teardownHold = BlockingHold()
     /// Held: `stop` alone does not return until released.
     public let stopHold = BlockingHold()
+    /// Held: `destroyAggregate` alone does not return until released.
+    public let destroyAggregateHold = BlockingHold()
     /// Held: `createTap` does not return until released (the tap it returns exists by then).
     public let createTapHold = BlockingHold()
 
@@ -63,6 +67,11 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
         get { lock.withLock { _streamFormat } }
         set { lock.withLock { _streamFormat = newValue } }
     }
+    /// The stream cannot be read yet (nil) until `start` was called on the aggregate.
+    public var streamFormatWaitsForStart: Bool {
+        get { lock.withLock { _streamFormatWaitsForStart } }
+        set { lock.withLock { _streamFormatWaitsForStart = newValue } }
+    }
     public static func float32(rate: Double, channels: UInt32) -> AudioStreamBasicDescription {
         AudioStreamBasicDescription(
             mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
@@ -93,7 +102,9 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
         set { lock.withLock { _outputRoute = newValue } }
     }
 
-    public func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription? { streamFormat }
+    public func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription? {
+        lock.withLock { _streamFormatWaitsForStart && !_running ? nil : _streamFormat }
+    }
 
     public func outputRouteToken() -> String? { outputRoute }
 
@@ -138,6 +149,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     public func createAggregate(_ description: [String: any Sendable]) throws -> AudioObjectID {
         lock.withLock { _lastAggregateDescription = description }
         try record("createAggregate")
+        lock.withLock { _running = false }
         return Self.aggregateID
     }
 
@@ -147,7 +159,10 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
         return Self.procID
     }
 
-    public func start(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws { try record("start") }
+    public func start(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
+        try record("start")
+        lock.withLock { _running = true }
+    }
     public func stop(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
         try record("stop", teardown: true)
         stopHold.wait()
@@ -156,7 +171,10 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
         try record("destroyIOProc", teardown: true)
         lock.withLock { block = nil }
     }
-    public func destroyAggregate(_ device: AudioObjectID) throws { try record("destroyAggregate", teardown: true) }
+    public func destroyAggregate(_ device: AudioObjectID) throws {
+        try record("destroyAggregate", teardown: true)
+        destroyAggregateHold.wait()
+    }
     public func destroyTap(_ tap: AudioObjectID) throws { try record("destroyTap", teardown: true) }
 
     /// Calls the registered IOProc block synchronously with `frames` interleaved Float32 frames all equal to `value`.

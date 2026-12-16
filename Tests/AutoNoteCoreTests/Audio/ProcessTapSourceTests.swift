@@ -251,6 +251,17 @@ private final class ChunkCollector: Sendable {
         #expect(hw.calls.suffix(3) == ["stop", "destroyAggregate", "destroyTap"])
     }
 
+    /// Even the destruction of the aggregate may hang; the tap, which is what others wait behind, goes all the same.
+    @Test func theTapGoesEvenWhenItsAggregateCannotBeDestroyed() async throws {
+        let hw = FakeTapHardware(); hw.startHold.hold(); hw.destroyAggregateHold.hold()
+        defer { hw.startHold.release(); hw.destroyAggregateHold.release() }
+        let src = ProcessTapSource(clock: .fake(), hardware: hw, startTimeout: .milliseconds(200))
+        await #expect(throws: AudioSourceError.timedOut(call: "AudioDeviceStart")) { try await src.start { _ in } }
+        try await waitUntil { hw.calls.contains("destroyTap") }
+        #expect(!hw.startHold.expired && !hw.destroyAggregateHold.expired)
+        #expect(hw.calls.suffix(2) == ["destroyAggregate", "destroyTap"])
+    }
+
     @Test func startTimesOutWhenHardwareStartBlocks() async {
         let hw = FakeTapHardware(); hw.startHold.hold()
         defer { hw.startHold.release() }
