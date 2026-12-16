@@ -21,7 +21,7 @@ while [ $# -gt 0 ]; do
         --mode) MODE="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --yes) YES=1; shift ;;
-        -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
         *) echo "知らない引数: $1" >&2; exit 2 ;;
     esac
 done
@@ -237,7 +237,7 @@ done < "$ROWS"
     echo
     if [ -s "$OUT/audio-summary.txt" ]; then
         echo "AutoNote の判定（autonote audio-summary。全文は audio-summary.txt）:"
-        grep -E "^(マイクのエンジン|AutoNote がマイクに開いた|macOS のログ|失敗の時刻に|判定)" "$OUT/audio-summary.txt" | sed 's/^/  /'
+        grep -E "^(マイクのエンジン|AutoNote がマイクに開いた|システム音声の tap|macOS のログ|失敗の時刻に|判定)" "$OUT/audio-summary.txt" | sed 's/^/  /'
     fi
     if [ "$MODE" = tap ] && [ "$STUCK" -gt 0 ]; then
         echo "判定: 開始できなかったのは: $(awk -F'|' '$4 == "STUCK" {printf "%s ", $1}' "$ROWS")（T2・T4 だけなら、tap の auto-start が原因で、0.8.8 の作り T5 では起きない）"
