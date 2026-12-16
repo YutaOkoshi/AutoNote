@@ -14,7 +14,7 @@
 | `autonote bookmark [メモ]` | ブックマーク（録音中のみ） |
 | `autonote status [--json]` | 録音器の状態と待ち行列 |
 | `autonote diagnose` | 診断データを集めて、できた zip のパスを出す（0.8.5 以降。[会議アプリに入れない・止まるとき](#会議アプリzoom-などに入れない止まるとき) を参照） |
-| `autonote audio-summary` | 最後の録音のマイクとシステム音声の開き方・記録と、そのあいだに macOS の中でほかのアプリの音声の開始が失敗・時間切れになったかを、40 行以内の文字で出す（0.8.7 以降。アプリに問い合わせず、手元のログを読む。zip を持ち出せないとき向け） |
+| `autonote audio-summary` | 最後の録音のマイクとシステム音声の開き方・記録と、そのあいだに macOS の中でほかのアプリの音声の開始が失敗・時間切れになったかを、40 行以内の文字で出す（0.8.7 以降。アプリに問い合わせず、手元のログを読む。zip を渡せないとき向け） |
 | `autonote list [--since YYYY-MM-DD] [--json]` | 会議一覧 |
 | `autonote latest [--open] [--json]` | 最新の議事録ファイルのパス |
 | `autonote import <file>` | 音声ファイルの取り込み |
@@ -148,7 +148,7 @@ AutoNote を動かしていると、Zoom などの会議アプリ（Teams・Webe
 
 **急いで会議に入らないといけないとき**は、1・2 を飛ばして先に抜けてよい。そのときも 3 の順番（会議アプリの起動し直しを先に試す）と、4・5 は同じ。会議アプリがどこで待っていたかは取れなくなるが、そこまでの AutoNote の記録と、終了・起動の順番は zip に入る。
 
-**zip を持ち出せないとき**（会社の PC など）は、ぐるぐるが回っている最中か、抜けた直後（録音を止める前でも後でもよい。次の録音を始める前）に、ターミナルで `autonote audio-summary`（`/Applications/AutoNote.app/Contents/MacOS/autonote audio-summary`）を打ち、出た 40 行以内の文字を書き写すか貼る。録音の開始と停止の時刻、マイクの経路（Bluetooth の通話用か）とエンジン、AutoNote がマイクに開いていた IOProc の数とその変化、マイクの作り直し、録音の開始時に音を出していたアプリ、システム音声の受け口（tap）が動いていたか、マイクとシステム音声の記録の合計（届かなかった秒数・無音だった秒数・作り直しの回数。「録音の開始時に」からここまでは 0.8.8 以降）、会議アプリの起動と音声の開始、遅い呼び出し、macOS のログの「音声の開始の失敗・時間切れ（`0x3C`）」の数と時刻、最後に「判定」の 1 行が出る。2 行目の録音の開始と停止の時刻が、固まったときと合っているかを確かめてから渡す（まとめは最後の録音だけを読む。違っていたら、固まった時刻を添えて zip を渡す）。デバイスの名前・Bluetooth のアドレス・会議の中身は入らない。音を出していた・マイクを使ったアプリの識別子と、Mac の機種・macOS・Zoom の版は入る。macOS のログを読むのに最大 90 秒かかる。macOS のログが読めない設定の Mac では「読めなかった」と理由が出て、それ以外の行と判定（IOProc の本数と照らす案内）は出る。
+**zip を渡せないとき**は、ぐるぐるが回っている最中か、抜けた直後（録音を止める前でも後でもよい。次の録音を始める前）に、ターミナルで `autonote audio-summary`（`/Applications/AutoNote.app/Contents/MacOS/autonote audio-summary`）を打ち、出た 40 行以内の文字を書き写すか貼る。録音の開始と停止の時刻、マイクの経路（Bluetooth の通話用か）とエンジン、AutoNote がマイクに開いていた IOProc の数とその変化、マイクの作り直し、録音の開始時に音を出していたアプリ、システム音声の受け口（tap）が動いていたか、マイクとシステム音声の記録の合計（届かなかった秒数・無音だった秒数・作り直しの回数。「録音の開始時に」からここまでは 0.8.8 以降）、会議アプリの起動と音声の開始、遅い呼び出し、macOS のログの「音声の開始の失敗・時間切れ（`0x3C`）」の数と時刻、最後に「判定」の 1 行が出る。2 行目の録音の開始と停止の時刻が、固まったときと合っているかを確かめてから渡す（まとめは最後の録音だけを読む。違っていたら、固まった時刻を添えて zip を渡す）。デバイスの名前・Bluetooth のアドレス・会議の中身は入らない。音を出していた・マイクを使ったアプリの識別子と、Mac の機種・macOS・Zoom の版は入る。macOS のログを読むのに最大 90 秒かかる。macOS のログが読めない設定の Mac では「読めなかった」と理由が出て、それ以外の行と判定（IOProc の本数と照らす案内）は出る。
 
 zip にできなかったときは同じ名前のフォルダが選ばれるので、そのフォルダを右クリックして圧縮して渡す。
 
@@ -176,8 +176,8 @@ zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で
 | `system-audio-log.txt` | macOS の音声まわりのログ（直近 15 分） |
 | `machine.txt` | 機種、macOS・AutoNote・Zoom の版、入っている音声ドライバと常駐ソフトの設定ファイルの名前 |
 | `system-profiler-audio.txt` | macOS が見ている音声デバイス（名前が入る） |
-| `mdm-enrollment.txt`、`system-extensions.txt` | 会社の管理（MDM）に登録されているか、入っているシステム拡張 |
-| `process-start-times.txt` | 各プロセスが起動した時刻（会議アプリと AutoNote のどちらが先に動いていたか。0.8.6 以降。時刻の形は `Tue Dec  8 18:48:31 2026`、現地時刻） |
+| `mdm-enrollment.txt`、`system-extensions.txt` | 管理サービス（MDM）に登録されているか、入っているシステム拡張 |
+| `process-start-times.txt` | 各プロセスが起動した時刻（会議アプリと AutoNote のどちらが先に動いていたか。0.8.6 以降。時刻の形は `Tue Dec  1 10:00:00 2026`、現地時刻） |
 | `processes.txt`、`top.txt` | 動いているプロセスの名前と、CPU・メモリの使用量（`top.txt` は表が 2 つあり、CPU の値が正しいのは 2 つ目） |
 | `README.txt` | 上の一覧と、入っていないもの |
 
@@ -185,7 +185,7 @@ zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で
 
 管理者の権限は要らない。権限が無いと取れないもの（macOS の音声サーバー `coreaudiod` と音声ドライバの `sample`、管理者でないユーザーでの macOS のログ）は、取れなかったことが `summary.txt` に残る。管理者でないユーザーで Zoom の `sample` が取れるかは確かめていない（取れなければ、それも `summary.txt` に `NOT TAKEN` と残る）。Zoom 以外のアプリは、集めた時点で音声を使っていなければ `sample` の対象にならない。
 
-**入らないもの**: 音声、文字起こし、議事録、会議の題名、参加者の名前、ほかのアプリの起動時の引数（会議のリンクが入りうるため）。**入るもの**のうち気にする人がいそうなのは、音声デバイスの名前（「◯◯の AirPods」のように持ち主の名前が付いていることがある）、動いているプログラムの場所（`processes.txt` と `process-start-times.txt`。アプリの名前と、ホームの下にあるものはフォルダの名前も入る。後者には、それぞれを起動した時刻も入る）、入れている管理・セキュリティソフトや VPN の名前（`machine.txt`・`system-extensions.txt`）、会社の管理（MDM）に登録された Mac ではその登録先（`mdm-enrollment.txt`。勤務先や管理の業者が分かることがある）。社外に渡してよいか迷うときは、zip を開いてこれらのファイルを見てから渡す。ホームフォルダのパスは `~` に、Bluetooth 機器のアドレスは `xx-xx-xx-xx-xx-xx` に置き換える。
+**入らないもの**: 音声、文字起こし、議事録、会議の題名、参加者の名前、ほかのアプリの起動時の引数（会議のリンクが入りうるため）。**入るもの**のうち気にする人がいそうなのは、音声デバイスの名前（「◯◯の AirPods」のように持ち主の名前が付いていることがある）、動いているプログラムの場所（`processes.txt` と `process-start-times.txt`。アプリの名前と、ホームの下にあるものはフォルダの名前も入る。後者には、それぞれを起動した時刻も入る）、入れている常駐ソフトやシステム拡張の名前（`machine.txt`・`system-extensions.txt`）、管理サービス（MDM）に登録された Mac ではその登録先（`mdm-enrollment.txt`）。渡してよいか迷うときは、zip を開いてこれらのファイルを見てから渡す。ホームフォルダのパスは `~` に、Bluetooth 機器のアドレスは `xx-xx-xx-xx-xx-xx` に置き換える。
 
 `autonote-audio.log` のもとになるログは、AutoNote が動いているあいだ常に `~/Library/Application Support/AutoNote/logs/audio.log` に書かれている（上限は 2 MB。超えると `audio.log.1` に 1 世代だけ残すので、合わせて最大 4 MB）。時刻はこの Mac の現地時刻で、行の時刻は呼び出しが**戻った**時刻（`STUCK` の行は、それを書いた時刻）。始まった時刻は、そこからかかった時間を引く。読み方:
 
@@ -197,7 +197,7 @@ zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で
 | `<会議ID>: process opened audio: us.zoom.xos pid 900 running input+output on #81,#70` | ほかのアプリが音声を開いた（閉じたときは `process closed audio`）。録音中だけ出て、行の頭にその録音の会議 ID が付く。次の行も同じ |
 | `device #81 "…": sample rate 16000 -> 24000 Hz` | デバイスのサンプルレート・チャンネル数・動作中かどうかの変化（2 秒ごとに見て、変わったときだけ出る） |
 | `call read audio state -> ok in 13.0 ms` | その「見る」1 回にかかった時間（1 分に 1 回と、遅かったとき）。音声サーバーの応答の速さの目安になる。0.8.5 からは録音中にこの読み取りが 2 秒ごとに走る（0.8.4 までは無かった）ので、止まり方が 0.8.4 までと変わったと感じたら、そのことも開発者に伝える |
-| `meeting apps running: us.zoom.xos pid 900 since 2026-12-08T18:48:31+09:00 (12 min ago)` | AutoNote の起動時と録音の開始ごとに、動いている会議アプリと、その起動した時刻（0.8.6 以降）。録音の開始時は `recording starting` の行の末尾に付く。動いていなければ `none`。起動した時刻が分からないアプリには `since` が付かない。対象は Zoom（会議に入るときに起動する補助プロセス `us.zoom.caphost`・`us.zoom.aomhost` なども並ぶ）・Teams・Webex・Slack のアプリで（Teams と Webex の識別子は実物で確かめていない）、ブラウザは対象外（ブラウザの会議では、ブラウザを起動した時刻を `process-start-times.txt` で見る） |
+| `meeting apps running: us.zoom.xos pid 900 since 2026-12-01T10:00:00+09:00 (12 min ago)` | AutoNote の起動時と録音の開始ごとに、動いている会議アプリと、その起動した時刻（0.8.6 以降）。録音の開始時は `recording starting` の行の末尾に付く。動いていなければ `none`。起動した時刻が分からないアプリには `since` が付かない。対象は Zoom（会議に入るときに起動する補助プロセス `us.zoom.caphost`・`us.zoom.aomhost` なども並ぶ）・Teams・Webex・Slack のアプリで（Teams と Webex の識別子は実物で確かめていない）、ブラウザは対象外（ブラウザの会議では、ブラウザを起動した時刻を `process-start-times.txt` で見る） |
 | `meeting app launched: us.zoom.xos pid 901`、`meeting app quit: …` | AutoNote が動いているあいだに、会議アプリが起動した・終了した（録音していなくても出る。0.8.6 以降）。行の時刻は AutoNote が気づいた時刻で、AutoNote 自身が止まっていると遅れるか、出ない。Zoom の補助プロセスの起動・終了は出ない（macOS が知らせてこない。録音中なら `process opened audio: us.zoom.caphost …` に出る） |
 | `AutoNote started (pid …); …`、`AutoNote asked to quit (quit, recorder recording)`、`AutoNote quitting (pid …)` | AutoNote の起動、終了を頼まれた時刻、終了（終了の行と pid は 0.8.6 以降。強制終了では出ない）。録音中に終了を頼むと確認のダイアログが出て、`asked to quit` はそれを出す前の時刻。「停止して終了」で `AutoNote quit confirmed`、キャンセルで `AutoNote quit cancelled`（そのまま動き続け、`quitting` は出ない）。確認のあと録音を止めて保存するので、`quitting` は `confirmed` から最大 10 秒ほどあと。音声を手放した時刻は、あいだの `recording stopped` の行。ログアウト・電源オフでは `asked to quit (log out or power off, …)`。自動アップデートでも同じ行が出て、そのときは次の `started` の行の版が上がっている |
 | `system tap and aggregate created … auto-start: off`、`system tap: first callback within 0.3 s of its start` | システム音声の受け口（tap）を作ったことと、最初のデータが届いたこと。`auto-start: off` は 0.8.8 以降（0.8.7 までは、何か鳴るまで始まらなかった） |

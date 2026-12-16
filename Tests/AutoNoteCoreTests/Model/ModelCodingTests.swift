@@ -37,11 +37,11 @@ import AutoNoteTestSupport
 
 @Test func manifestRoundTripsMergeLinks() throws {
     var m = Samples.manifest
-    m.mergedFrom = [MeetingID(rawValue: "20261030-1158-aaaa"), MeetingID(rawValue: "20261030-1200-bbbb")]
-    m.mergedInto = MeetingID(rawValue: "20261030-1158-cccc")
+    m.mergedFrom = [MeetingID(rawValue: "20261024-1400-aaaa"), MeetingID(rawValue: "20261024-1500-bbbb")]
+    m.mergedInto = MeetingID(rawValue: "20261024-1400-cccc")
     let s = String(decoding: try AutoNoteJSON.encoder().encode(m), as: UTF8.self)
     #expect(s.contains(#""merged_from" : ["#))
-    #expect(s.contains(#""merged_into" : "20261030-1158-cccc""#))
+    #expect(s.contains(#""merged_into" : "20261024-1400-cccc""#))
     #expect(try AutoNoteJSON.decoder().decode(Manifest.self, from: Data(s.utf8)) == m)
 }
 

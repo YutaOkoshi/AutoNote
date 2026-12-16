@@ -75,7 +75,7 @@ import Testing
     }
 
     @Test func bluetoothAddressesAreMasked() {
-        #expect(AudioStateSnapshot.maskAddresses("AC-90-85-12-ab-CD:input") == "xx-xx-xx-xx-xx-xx:input")
+        #expect(AudioStateSnapshot.maskAddresses("AA-BB-CC-12-ab-CD:input") == "xx-xx-xx-xx-xx-xx:input")
         #expect(AudioStateSnapshot.maskAddresses("00:11:22:33:44:55") == "xx-xx-xx-xx-xx-xx")
         #expect(AudioStateSnapshot.maskAddresses("BuiltInMicrophoneDevice") == "BuiltInMicrophoneDevice")
         #expect(AudioStateSnapshot.maskAddresses("AppleUSBAudioEngine:Jabra:Link 380:00A1B2:1") == "AppleUSBAudioEngine:Jabra:Link 380:00A1B2:1")

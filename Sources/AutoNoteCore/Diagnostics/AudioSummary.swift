@@ -1,8 +1,8 @@
 import Foundation
 
 /// `autonote audio-summary`: a short text (at most `maxLines` lines) about the latest recording's microphone and what
-/// the audio system said meanwhile, to read off the screen or paste where the log files cannot be taken out (the
-/// company Mac of the Zoom hang). Built from `audio.log` (and `audio.log.1`) and one `log show` of macOS's audio
+/// the audio system said meanwhile, to read off the screen or paste when the log files themselves cannot be
+/// handed over. Built from `audio.log` (and `audio.log.1`) and one `log show` of macOS's audio
 /// errors since the recording started. No device names, no meeting content: transports, formats, bundle IDs, times.
 public enum AudioSummary {
     public static let maxLines = 40
@@ -26,7 +26,7 @@ public enum AudioSummary {
         "(process != \"AutoNoteApp\" AND eventMessage CONTAINS \"the server failed to start\")",
     ].joined(separator: " OR ")
 
-    /// One line of `audio.log`: `2026-12-14T18:54:57.930+09:00 N [Category] message`.
+    /// One line of `audio.log`: `2026-12-01T10:00:00.000+09:00 N [Category] message`.
     struct Entry: Equatable {
         var date: Date
         var clock: String          // HH:mm:ss, as written (the writer's time zone)
@@ -439,7 +439,7 @@ public enum AudioSummary {
         return f.string(from: date)
     }
 
-    /// One `log show --style compact` line: `2026-12-14 18:49:31.791 Df coreaudiod[627:4b08b67] (CoreAudio) message`.
+    /// One `log show --style compact` line: `2026-12-01 10:00:00.000 Df coreaudiod[627:4b08b67] (CoreAudio) message`.
     /// Only the function and the error code are kept from the message (a device UID can carry a product name).
     struct SystemHit {
         var date: Date

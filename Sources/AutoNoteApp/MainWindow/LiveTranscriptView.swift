@@ -24,7 +24,7 @@ struct LiveTranscriptView: View {
                 }
             }
             .padding(12)
-            // The 12:03 crash: with a legacy scroller, rows that overflowed by one wrapped line brought the scroller
+            // The layout loop crash: with a legacy scroller, rows that overflowed by one wrapped line brought the scroller
             // in, which narrowed and rewrapped them until they fit, which took it out again, while the bottom anchor
             // moved the offset each time — one layout pass that never settled. The rows now keep the scroller's room.
             .frame(width: rowWidth, alignment: .leading)

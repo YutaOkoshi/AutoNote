@@ -11,7 +11,7 @@
 
 ## 測定環境
 
-- Apple M5 Pro、メモリ 64 GB、macOS 27.2、Xcode なし（Command Line Tools、Swift 6.4.2）
+- Apple M5 Pro、macOS 27.2、Xcode なし（Command Line Tools、Swift 6.4.2）
 - llama.cpp 1.0.0（Homebrew、build 12359、commit b1b770d90、2026-11-13）。Homebrew の ggml 1.0.0 を共有ライブラリで使う
 - whisper.cpp 1.9.5（Homebrew。上の ggml 1.0.0 にリンクされている）
 - mlx 0.32.4 / mlx-lm 0.32.2 / transformers 5.23.0（Python 3.12、uv の venv）

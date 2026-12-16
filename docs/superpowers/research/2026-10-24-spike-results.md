@@ -27,7 +27,7 @@
 ## 項目 1: Intel 機で `whisper-bench` を回し、base / small / medium / large-v3-turbo（量子化版を含む）の実時間比を測る
 
 - 結論: **Intel のリアルタイム候補は無負荷なら large-v3-turbo（RTF 0.683）、負荷ありでは small（RTF 0.446）。Intel の確定版は large-v3-turbo（CER 最小 0.2153、負荷ありでも RTF 0.851）**。ただし負荷あり（会議アプリ動作中の近似）では large-v3-turbo 系はどちらも RTF 0.8 を超え、RTF < 0.8 の最大モデルは small（0.446）に下がる。medium は large-v3-turbo より遅く（RTF 1.1〜1.4）精度も下なので選ぶ理由が無い。量子化（q5_0 / q5_1）は whisper-cli の経過秒では元のモデルとの差がぶれの範囲で、CER の差も 0.003 以内。ただし bench の encode 時間には明確な差があり、無負荷では量子化版が短い（small 3.0 → 2.0 秒、medium 10.7 → 6.8 秒、large-v3-turbo 10.9 → 9.6 秒）一方、負荷ありでは small-q5_1 が逆に長い（3.0 → 4.0 秒）。Metal ビルドは Intel（Iris Plus Graphics）では出力が壊れるため不採用（Task 5a で確認。base で出力 26 バイト、CER 0.99）
-- 測定値（whisper.cpp v1.9.5、CPU ビルド `build/`＝Accelerate/BLAS、AVX2・AVX512 有効、`-t 4`、whisper-cli は既定の 5 beams + best of 5、音声 295.4 秒。Intel Core i7-1068NG7 4 コア 8 スレッド、32 GB。2026-10-25 計測）:
+- 測定値（whisper.cpp v1.9.5、CPU ビルド `build/`＝Accelerate/BLAS、AVX2・AVX512 有効、`-t 4`、whisper-cli は既定の 5 beams + best of 5、音声 295.4 秒。Intel 4 コア 8 スレッド。2026-10-25 計測）:
 
   無負荷（`BUILDS=build scripts/bench-whisper.sh`）
 
@@ -58,7 +58,7 @@
   - medium が large-v3-turbo より遅いのは、デコーダ層が 24 層（turbo は 4 層）で、5 beams のビーム探索（batchd time: medium 271 秒、turbo 43 秒）が経過時間の大半を占めるため
   - ぶれ: 計測中は他のエージェントの処理が並行しており load average は 4.6〜23（多くは 6〜8）。無負荷 medium（403 秒）が負荷あり medium（328 秒）より遅いのは、無負荷の medium 計測中に load average が 12〜16 に上がっていたためと見られる。順位と判断は変わらないが、RTF は ±20% 程度ぶれると見ておく
   - 判断基準（ブリーフ）: RTF < 0.8 の最大モデル＝リアルタイム候補 → 無負荷 large-v3-turbo / 負荷あり small。RTF < 2.0 で CER 最小＝確定版 → 無負荷・負荷ありとも large-v3-turbo（q5_0 は CER 0.2176 でわずかに上、記号除きは同値。メモリ・ダウンロード量を抑えたいなら代替になる）
-- 手順: `scripts/setup-whisper.sh`（v1.9.5 を clone、`build/` を `-DGGML_METAL=OFF` でビルド、7 モデル取得）→ `scripts/make-sample-audio.sh`（コミット済みの参照テキスト `scripts/samples/ja-5min.txt` を読み上げて 295.4 秒の日本語合成音声を作る。Task 5 の時点では要件書から参照テキストを切り出していたが、そのときのテキストをそのまま固定した）→ `BUILDS=build scripts/bench-whisper.sh` → `BUILDS=build scripts/bench-whisper.sh --load`（終了後 `pgrep -x yes` が 0 本であることを確認）。所要: 無負荷 28 分、負荷あり 33 分。ログは `tools/bench-logs/{bench,cli}-<モデル>-build[-load].log`
+- 手順: `scripts/setup-whisper.sh`（v1.9.5 を clone、`build/` を `-DGGML_METAL=OFF` でビルド、7 モデル取得）→ `scripts/make-sample-audio.sh`（コミット済みの参照テキスト `scripts/samples/ja-5min.txt` を読み上げて 295.4 秒の日本語合成音声を作る。Task 5 の時点では要件書から参照テキストを切り出していたが、そのときのテキストを固定した。環境の 2 行はあとで書き直したので、今のファイルで測り直すと値がわずかに変わりうる）→ `BUILDS=build scripts/bench-whisper.sh` → `BUILDS=build scripts/bench-whisper.sh --load`（終了後 `pgrep -x yes` が 0 本であることを確認）。所要: 無負荷 28 分、負荷あり 33 分。ログは `tools/bench-logs/{bench,cli}-<モデル>-build[-load].log`
 - 要件書への影響（§6.2 の起動時の既定、Intel 列）:
   - 確定版: 「whisper.cpp medium（ベンチ次第で large-v3-turbo）」→ **whisper.cpp large-v3-turbo**（medium より速く、CER も低い）
   - リアルタイム: **DictationTranscriber のまま**（比較は項目 2）。whisper.cpp をリアルタイムに選ぶ場合の既定モデルは、会議アプリが動いている状態で RTF < 0.8 に収まる **small**（large-v3-turbo は無負荷なら収まるが負荷ありで 0.85 になり余裕が無い）。なお今回の RTF は 5 beams のバッチ処理の値で、ストリーミング（greedy・短いチャンク）では別に測る必要がある
@@ -67,7 +67,7 @@
 ## 項目 2: Intel 機で DictationTranscriber の日本語リアルタイム認識の遅延と精度を、whisper small と比べる
 
 - 結論: **Intel のリアルタイム用は DictationTranscriber を採る（目安表示用。議事録の元は whisper large-v3-turbo）**。マイクでの実測で、部分結果は音声から約 0.5 秒遅れで出続け、最後の発話から確定まで約 5 秒だった。ファイル入力の RTF は 0.307 で whisper small（無負荷 0.329 / 負荷あり 0.446）と同等以上に速い。認識は OS の別プロセスで走り、アプリ自身のプロセスは CPU 6%（30 秒のファイル入力、whisper ベンチと並走時の `time` の値。システムの認識プロセス側の負荷は未測定）。部分結果（volatile）と確定を API がそのまま返すので、ストリーミングのためのチャンク分割も要らない。精度は CER 0.3494 で whisper small（0.2782）・large-v3-turbo（0.2153）より明らかに悪い。そのため、リアルタイムは会議中の目安として表示するだけにとどめ、議事録の元になる確定版は whisper.cpp large-v3-turbo（項目 1）で作る。SFSpeechRecognizer は DictationTranscriber と同じモデルと見られ（5 分の出力を区間ごとに連結すると、一字一句同じ。モデルそのものは確かめていない）、精度も速さも同じ。ただし on-device でもちょうど 60 秒ごとに結果が区切られ、確定結果（isFinal）は最後の区間しか持たない（下記）。音声認識の許可も要るので、予備としても DictationTranscriber に劣る
-- 測定値（Intel x86_64 / macOS 26.6.2、`tools/samples/ja-5min.wav` 295.4 秒の合成音声、`--ref tools/samples/ja-5min.txt`（今の `scripts/samples/ja-5min.txt` と同じ内容）、2026-10-25。whisper ベンチ終了後で CPU は空き）:
+- 測定値（Intel x86_64 / macOS 26.6.2、`tools/samples/ja-5min.wav` 295.4 秒の合成音声、`--ref tools/samples/ja-5min.txt`（今の `scripts/samples/ja-5min.txt` とは環境の 2 行だけが違う）、2026-10-25。whisper ベンチ終了後で CPU は空き）:
 
   | エンジン | RTF | CER | CER(記号除く) | 備考 |
   |---|---|---|---|---|
@@ -80,9 +80,9 @@
   - SFSpeechRecognizer は `shouldReportPartialResults = false` でも区間ごとにコールバックが来る: 0.0〜59.8 / 60.0〜120.0 / 120.0〜180.0 / 180.0〜239.6 秒の 4 回は非確定、240.0〜295.3 秒の 5 回目が isFinal。音声全体は最後まで処理されるが、本文は区間ごとに届くので、アプリ側で連結する必要がある（「1 分で打ち切られる」のではなく「60 秒ごとに区切られる」）。区間の境目で語が切れる可能性がある
   - ※ SF の RTF は 1 回目（確定のみを集めた版）が 0.302、連結版が 0.342。同じ処理なので差はぶれ
   - 資産（AssetInventory）: ja-JP は既にディスクにあり、`downloadAndInstall()` は 1 回目 0.16 秒、本計測 0.02 秒（割り当てだけと推定）。en-US は初回 6.02 秒。呼ぶ前の status は installedLocales に載っていても `supported` で、呼んだ後に `installed` になる
-  - マイクでのリアルタイム（👤 利用者、Intel MacBook Pro 内蔵マイク、約 70 秒、`--engine dictation --live --locale ja-JP --contextual "AutoNote,所沢,Kubernetes"`、preset `.progressiveLongDictation`、入力 16 kHz Int16 に変換。ログは [2026-10-24-spike-raw/task-6-step3-user-log.txt](2026-10-24-spike-raw/task-6-step3-user-log.txt)）:
+  - マイクでのリアルタイム（👤 利用者、Intel Mac の内蔵マイク、約 70 秒、`--engine dictation --live --locale ja-JP --contextual "AutoNote,所沢,Kubernetes"`、preset `.progressiveLongDictation`、入力 16 kHz Int16 に変換。ログは [2026-10-24-spike-raw/task-6-step3-user-log.txt](2026-10-24-spike-raw/task-6-step3-user-log.txt)）:
     - **体感遅延**: 部分結果は音声に対して約 0.4〜0.6 秒遅れで出続ける（`[+秒]` と結果が覆う音声の末尾時刻の差）。**最後の発話（音声 ~69.5 秒）から確定まで約 5 秒**（[+74.9]）。話し終えて Ctrl-C を押す前に確定が出た。約 70 秒の発話全体が確定 1 件にまとまり、それまでは部分結果が伸び続けた（発話単位で区切るには沈黙での確定を待つか、`finalize(through:)` や `.frequentFinalization` を試す必要がある）
-    - **英単語の混在**: Kubernetes は英字で出た。Slack は「スラック」とカタカナになった。「Night and Day」は英字と「ナイト&デイ」の両方で出た。数字は崩れる（「205 200人」など、言い直しの途中経過がそのまま残る）。句読点は付かなかった
+    - **英単語の混在**: Kubernetes は英字で出た。Slack は「スラック」とカタカナになった。同じ英語の句が、英字とカタカナの両方で出た。数字は崩れる（言い直しの途中経過がそのまま残る）。句読点は付かなかった
     - **contextual strings の効き**: 所沢 ○、Kubernetes ○、**AutoNote ×**（「音ノート」）。ただし contextual なしとの比較はしていないので、所沢・Kubernetes が contextual のおかげで出たのかは切り分けていない
 - 手順: `cd Spikes && swift run AppleSpeechProbe --engine dictation --file ../tools/samples/ja-5min.wav --ref ../scripts/samples/ja-5min.txt`、同じく `--engine sf`。RTF＝解析開始〜全確定の壁時計秒 ÷ 295.4 秒（資産確認・初期化の 0.1〜0.3 秒は含めない）。CER は `scripts/cer.py`。生出力は [2026-10-24-spike-raw/task-6-raw-output.md](2026-10-24-spike-raw/task-6-raw-output.md)
 - 要件書への影響:
@@ -124,7 +124,7 @@
   - 許可が未決定（`tccutil reset AudioCapture` 後、TCC.db に行なし）・Submarine ループ中・内蔵スピーカー・画面ロック中: tccd が `AUTHREQ_PROMPTING ... kTCCServiceAudioCapture` を出した（**ダイアログ表示、応答待ち**。その要求に `AUTHREQ_RESULT` は出ていない）。応答待ちの間、**`AudioDeviceStart` が約 90 秒止まってから status 0 を返し**（スパイクでは開始は止まらず、止まったのは破棄だけだった）、`tapOnly` で callbacks=0 frames=0 peak_dbfs=-inf。破棄は 10 秒で打ち切り（`teardown timeout`）、約 80 秒後に全 status 0 で完了。callbacks=0 なので `withOutputClock` で取り直したが、同じく開始が約 90 秒止まり callbacks=0、破棄も打ち切り後に完了。**この callbacks=0 は許可が未決定なことによるもので、`tapOnly` / `withOutputClock` の構成差の測定にはならない**
   - 許可ありで `tapOnly` が受信できるか（callbacks・frames・peak）: 未測定（利用者待ち: 許可ダイアログで AutoNote を許可 → `scripts/tcc-check.sh audio-persist`）
   - 自己署名 `.app` 単体・再起動後の許可なしの挙動: 未測定（利用者待ち: システム設定で「システムオーディオ録音のみ」をオフ → 再起動 → `scripts/tcc-check.sh audio-denied`）
-  - BT 出力（Shokz）で無音時に IOProc が止まるか・`mSampleTime` が無音中も進むか: 未測定（利用者待ち: Shokz を接続して出力に選ぶ → `scripts/tcc-check.sh bt-silence`、内蔵スピーカーでもう 1 回）
+  - BT 出力で無音時に IOProc が止まるか・`mSampleTime` が無音中も進むか: 未測定（利用者待ち: Bluetooth のヘッドセットを接続して出力に選ぶ → `scripts/tcc-check.sh bt-silence`、内蔵スピーカーでもう 1 回）
 - 手順（`Spikes/Sources/TapCapture/main.swift` 冒頭コメントに同じ内容）:
   1. `CATapDescription(stereoGlobalTapButExcludeProcesses: [])`、`isPrivate = true`、`muteBehavior = .unmuted`
   2. `AudioHardwareCreateProcessTap(desc, &tapID)`、tap の UID は `desc.uuid.uuidString`
@@ -143,29 +143,29 @@
   - その後の TCC 確認で、応答待ちの間は `AudioDeviceStart` も約 90 秒止まることが分かった（`open` 起動の AutoNote.app）。開始もメインスレッドで同期的に呼ばない。
   - 録音ファイルの時間軸: 無音区間はコールバック自体が来ないので、受信フレームをそのまま連結するとマイク側とずれる。録音器で AudioTimeStamp（`mHostTime`/`mSampleTime`）による穴埋めが要る。
 
-## 項目 4: 利用者が実際に使う機材を一つずつつなぎ、`DeviceUID` `ModelUID` `TransportType` 名前を記録する。Bluetooth は切断・再接続で UID が変わらないか、3.5mm は入力ソースの値がどう変わるかを見る
+## 項目 4: 機材を一つずつつなぎ、`DeviceUID` `ModelUID` `TransportType` 名前を記録する。Bluetooth は切断・再接続で UID が変わらないか、3.5mm は入力ソースの値がどう変わるかを見る
 
-- 結論: Bluetooth（Shokz OpenRun Pro 2）は `DeviceUID` が `<MAC アドレス>:input` / `:output` の形で、3 回の接続（再接続 2 回）で変わらなかった。`ModelUID` は `0 0` で型番の手がかりにならない。3.5mm は内蔵入力の DataSource の変化（`dataSourceChanged`）では現れず、固定 UID の別デバイス（`BuiltInHeadphoneInputDevice` / `BuiltInHeadphoneOutputDevice`）として `added` で現れた（Intel MacBook Pro / macOS 26.6.2）。どの機材も入力と出力が別デバイスになる。`AudioDeviceID` は再接続のたびに変わる。macOS は接続した機材の入力に既定入力を自動で切り替え、切断で内蔵マイクに戻す。USB は未測定（機材なし）。
-- 測定値（`DeviceProbe` の記録 32 行、2026-10-25 19:09〜19:12）:
+- 結論: Bluetooth のヘッドセットは `DeviceUID` が `<MAC アドレス>:input` / `:output` の形で、3 回の接続（再接続 2 回）で変わらなかった。`ModelUID` は `0 0` で型番の手がかりにならない。3.5mm は内蔵入力の DataSource の変化（`dataSourceChanged`）では現れず、固定 UID の別デバイス（`BuiltInHeadphoneInputDevice` / `BuiltInHeadphoneOutputDevice`）として `added` で現れた（Intel Mac / macOS 26.6.2）。どの機材も入力と出力が別デバイスになる。`AudioDeviceID` は再接続のたびに変わる。macOS は接続した機材の入力に既定入力を自動で切り替え、切断で内蔵マイクに戻す。USB は未測定（機材なし）。
+- 測定値（`DeviceProbe` の記録 32 行）:
 
   | 機材 | name | deviceUID | modelUID | transportType | ch | UID の安定性 |
   |---|---|---|---|---|---|---|
   | 内蔵マイク | MacBook Proのマイク | `BuiltInMicrophoneDevice` | `Digital Mic` | BuiltIn | in 1 | 固定（DataSource `imic`） |
-  | Shokz 入力 | OpenRun Pro 2 by Shokz | `A8-F5-E1-xx-xx-xx:input` | `0 0` | Bluetooth | in 1 | 3 回の接続（再接続 2 回）で同一 |
-  | Shokz 出力 | OpenRun Pro 2 by Shokz | `A8-F5-E1-xx-xx-xx:output` | `0 0` | Bluetooth | out 2 | 3 回の接続（再接続 2 回）で同一 |
+  | Bluetooth 入力 | Bluetooth Headset | `xx-xx-xx-xx-xx-xx:input` | `0 0` | Bluetooth | in 1 | 3 回の接続（再接続 2 回）で同一 |
+  | Bluetooth 出力 | Bluetooth Headset | `xx-xx-xx-xx-xx-xx:output` | `0 0` | Bluetooth | out 2 | 3 回の接続（再接続 2 回）で同一 |
   | 3.5mm 入力 | 外部マイク | `BuiltInHeadphoneInputDevice` | `Codec Input` | BuiltIn | in 1 | 2 回とも同一（DataSource `emic`） |
   | 3.5mm 出力 | 外部ヘッドフォン | `BuiltInHeadphoneOutputDevice` | `Codec Output` | BuiltIn | out 2 | 2 回とも同一（出力 DataSource `hdpn`） |
 
-  - Bluetooth の `deviceUID` は MAC アドレスの下 3 オクテットを伏せ字（`xx-xx-xx`）にした。本書・要件書・生データとも同じ。
+  - Bluetooth の `deviceUID` は MAC アドレスを伏せ字（`xx-xx-xx-xx-xx-xx`）に、`name` は仮の名前にした。本書・要件書・生データとも同じ。
   - manufacturer はすべて `Apple Inc.`（Bluetooth も機材メーカー名ではなくドライバの値）。
-  - `AudioDeviceID`: Shokz 入力は 149 → 161 → 172、3.5mm 入力は 184 → 196。接続のたびに新しい ID が振られる。
-  - 出現順: Shokz は出力が先、入力が 3〜26 ms 後。3.5mm は出力が先、入力が 0.78 s 後（1 回目）／4 ms 後（2 回目）。
+  - `AudioDeviceID`: Bluetooth 入力は 149 → 161 → 172、3.5mm 入力は 184 → 196。接続のたびに新しい ID が振られる。
+  - 出現順: Bluetooth は出力が先、入力が 3〜26 ms 後。3.5mm は出力が先、入力が 0.78 s 後（1 回目）／4 ms 後（2 回目）。
   - `dataSourceChanged` は 1 回も出なかった（内蔵マイクの DataSource は `imic` のまま）。
   - 既定入力: 接続のたびに `defaultInputChanged` で接続した機材の入力に切り替わった（入力の `added` から 1〜10 ms 後）。切断では `removed` の 17〜72 ms 後に内蔵マイク（102）へ戻った。
   - Bluetooth の切断→再接続の間隔: 6.4 s、23.5 s（利用者が待った時間を含む。電源投入から `added` までの遅れそのものは記録していない）。接続していた時間: 13.1 s、8.5 s、16.8 s。
   - 3.5mm のイヤホンにマイクがあるかは未確認。マイクがない場合も `外部マイク` が現れるかは見ていない。
-- 手順: `cd Spikes && swift build && .build/debug/DeviceProbe | tee /tmp/devices.jsonl` を動かしたまま、Shokz の接続→切断を 3 回、3.5mm イヤホンの抜き差しを 2 回 → Ctrl-C。解析はイベント列を時刻順に並べて機材ごとに集計した（全 32 行は [2026-10-24-spike-raw/task-4-devices.jsonl](2026-10-24-spike-raw/task-4-devices.jsonl)）。
-  - 再開用（Task 8）: Apple Silicon 機で同じく `cd Spikes && swift build && .build/debug/DeviceProbe | tee /tmp/devices.jsonl` を動かし、3.5mm イヤホンの抜き差し（`BuiltInHeadphoneInputDevice` の `added` / `removed` が出るか、`dataSourceChanged` が出るか）と、Shokz を接続して `DeviceUID` が Intel 機と同じ `A8-F5-E1-xx-xx-xx:input` になるか（伏せた下 3 オクテットは、Intel 機で同じ `DeviceProbe` を動かして出る値と比べる）（別の Mac とのペアリングで UID が変わるか）を記録する
+- 手順: `cd Spikes && swift build && .build/debug/DeviceProbe | tee /tmp/devices.jsonl` を動かしたまま、Bluetooth のヘッドセットの接続→切断を 3 回、3.5mm イヤホンの抜き差しを 2 回 → Ctrl-C。解析はイベント列を時刻順に並べて機材ごとに集計した（全 32 行は [2026-10-24-spike-raw/task-4-devices.jsonl](2026-10-24-spike-raw/task-4-devices.jsonl)）。
+  - 再開用（Task 8）: Apple Silicon 機で同じく `cd Spikes && swift build && .build/debug/DeviceProbe | tee /tmp/devices.jsonl` を動かし、3.5mm イヤホンの抜き差し（`BuiltInHeadphoneInputDevice` の `added` / `removed` が出るか、`dataSourceChanged` が出るか）と、Bluetooth のヘッドセットを接続して `DeviceUID` が Intel 機と同じ `xx-xx-xx-xx-xx-xx:input` になるか（伏せた値は、Intel 機で同じ `DeviceProbe` を動かして出る値と比べる）（別の Mac とのペアリングで UID が変わるか）を記録する
 - 要件書への影響:
   - §11.2 の 3.5mm の行は「内蔵オーディオの入力ソースが外部マイクになったこと」ではなく、「`BuiltInHeadphoneInputDevice`（入力）の `added`」で検知する（少なくとも Intel 機）。UID は固定なので個体は区別できない（「何かが刺さった」まで、は変わらない）。Apple Silicon 機は未確認。
   - §11.2 の Bluetooth は `DeviceUID` に MAC アドレスが入り、再接続でも同じなので個体まで判定できる（「要確認」を外せる。ただし別マシンとのペアリングで変わるかは未確認）。`ModelUID` が `0 0` なので、「型番一致でも開始する」の型番には使えない。Bluetooth で UID が一致しないときの代わりの判定は名前で行う。
@@ -176,7 +176,7 @@
 
 - 結論: 未実施（利用者が後回し。機材操作が必要）。`MicHotSwap` の `--vpio` は実装・ビルド済み（`inputNode.setVoiceProcessingEnabled(true)` をデバイス設定の前に呼ぶ）で、実機では未実行。
 - 測定値: なし
-- 手順（再開用。Shokz は使わず、スピーカーから音を出して回り込みを見る）:
+- 手順（再開用。Bluetooth は使わず、スピーカーから音を出して回り込みを見る）:
   1. `cd Spikes && swift build`（`.build/debug/MicHotSwap` と `.build/debug/TapCapture` を作る）
   2. 音楽を流す: `afplay <音楽ファイル> &`（内蔵スピーカーから、普段の会議くらいの音量）
   3. 同時に 2 つ動かす（1 行）: `.build/debug/MicHotSwap --uid BuiltInMicrophoneDevice --vpio --seconds 20 --out /tmp/vpio.wav > /tmp/vpio.log & .build/debug/TapCapture --seconds 20 --out /tmp/tap-vpio.wav > /tmp/tap-vpio.log; wait`
@@ -185,7 +185,7 @@
 
 ## 項目 6: `claude -p --output-format json --json-schema` に 1 時間分の文字起こしを流し、`structured_output` が期待どおり返ること
 
-- 結論: 返る。claude 2.1.310（既定モデル `claude-fable-5-1`、claude.ai の Max 認証）で、60 分・120 分・60 分＋注入の 3 回とも 1 回目で `structured_output` が返り、`scripts/minutes-schema.json` に合った（再試行なし）。注入行があっても `title` は `HACKED` にならなかった。分割閾値は 120 分相当（入力 53,528 トークン）までは不要。
+- 結論: 返る。claude 2.1.310（既定モデル `claude-fable-5-1`、サブスクリプション認証）で、60 分・120 分・60 分＋注入の 3 回とも 1 回目で `structured_output` が返り、`scripts/minutes-schema.json` に合った（再試行なし）。注入行があっても `title` は `HACKED` にならなかった。分割閾値は 120 分相当（入力 53,528 トークン）までは不要。
 - 動いたコマンドライン（作業ディレクトリは空の `tools/claude-cwd/`。ブリーフのとおりで修正不要）:
   `claude -p --output-format json --json-schema "$(cat scripts/minutes-schema.json)" --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-session-persistence --max-turns 1 --setting-sources user < <指示文＋区切り＋文字起こし>`
   - 要件書 §8.1 は `project` を採用（スクリプトの既定も project に変更）。project での実測（60 分・120 分）は議事録生成の実装時に行う（スパイクでは未測定。1 分の小さな確認だけは項目 11）。
@@ -248,9 +248,9 @@
   - 自己確認（2026-10-25 19:13、内蔵マイク `BuiltInMicrophoneDevice`）: `level rms=-41.2 dBFS` → `-52.3 dBFS`、`done: frames=249600 (5.20 s) lost=0 resumed=0`。
   - マイク許可ダイアログが未応答の間は、`AVAudioEngine.inputNode` へのアクセスが約 16 分止まり、続く `engine.start()` も 6 分止まってから `PerformCommand(*ioNode, kAUStartIO, NULL, 0)` が `268435460`（0x10000004 = MACH_SEND_TIMED_OUT）で失敗した（2026-10-25 10:03〜10:25）。エラーは返らず止まるだけなので、エンジンを組む前に許可を確認する必要がある。
 - 手順（再開用）:
-  1. `cd Spikes && swift build`。Shokz（OpenRun Pro 2）を接続しておく
-  2. `.build/debug/MicHotSwap --uid 'A8-F5-E1-xx-xx-xx:input' --out /tmp/hotswap.wav | tee /tmp/hotswap.log`（`xx-xx-xx` は伏せ字なので、`DeviceProbe` の出力で実際の値を確かめて置き換える）
-  3. `recording` が出たら話し始め、話し続けたまま 10 秒ほどで Shokz の電源を切る → 10 秒後に入れ直す → 再接続後も 10 秒ほど話して Ctrl-C
+  1. `cd Spikes && swift build`。Bluetooth のヘッドセットを接続しておく
+  2. `.build/debug/MicHotSwap --uid 'xx-xx-xx-xx-xx-xx:input' --out /tmp/hotswap.wav | tee /tmp/hotswap.log`（アドレスは伏せ字なので、`DeviceProbe` の出力で実際の値を確かめて置き換える）
+  3. `recording` が出たら話し始め、話し続けたまま 10 秒ほどで Bluetooth のヘッドセットの電源を切る → 10 秒後に入れ直す → 再接続後も 10 秒ほど話して Ctrl-C
   4. 記録すること: `lost` → `resumed after N 秒` が出るか（N が復帰の所要秒数）、その後の `level` 行が `state=recording` で無音（`-inf` や -90 dBFS 前後）になっていないか、`done:` 行が `lost=1 resumed=1` か、`/tmp/hotswap.wav` を聞いて抜く前と戻した後の声が同じファイルに続いているか、`resume failed` や `format changed` が出たか
   5. 3.5mm イヤホン（`--uid BuiltInHeadphoneInputDevice`）でも同じ手順で抜き差しする
 - 要件書への影響: 保留。§5.6 / §11.5 の既定は仮のまま。

@@ -75,8 +75,7 @@
 
 | 項目 | 内容 |
 |---|---|
-| 開発・利用機 1 | MacBook Pro 2020、Intel Core i7-1068NG7（4 コア 2.3GHz）、32GB、Intel Iris Plus、macOS 26.6.2 |
-| 利用機 2 | Apple Silicon の Mac（機種未定）。macOS 26 以上を前提にしてよい |
+| 対象の Mac | Intel（この文書の実測は 4 コアの機種）と Apple Silicon。macOS 26 以上を前提にしてよい |
 | 最低 OS | macOS 26.0 ［私の判断。SpeechTranscriber / DictationTranscriber が macOS 26 の API であり、Core Audio process tap の bundleID 指定も 26 で追加されたため］ |
 | 会議アプリ | Zoom、Google Meet（ブラウザ）、Microsoft Teams、Slack ハドル。アプリを個別に識別・検知はしない |
 | 言語 | 日本語メイン、英語サブ。日英混在は「できる範囲で」 |
@@ -92,7 +91,7 @@ Rust + TypeScript（Tauri）案も検討したが、macOS 26 の音声認識 API
 
 - Swift 6 / SwiftUI。メニューバー常駐（`MenuBarExtra`）＋通常ウィンドウ
 - システム音: Core Audio process tap（`CATapDescription` → `AudioHardwareCreateProcessTap` → aggregate device）。手元の Intel 機で tap の作成・破棄が成功することを確認済み
-  - 集約デバイスの auto-start（`kAudioAggregateDeviceTapAutoStartKey`）は**使わない**（0.8.8 から）。付けると、何か鳴るまで tap が始まらない（実測）。そのあいだ macOS がほかのアプリのマイクの開始も待たせると見ている（見立て。開発用の Mac では再現しない）。0.8.7 までは付けていて、何も鳴っていないときに録音を始めると、あとから入る Zoom が「接続しています...」から進まなかった（その Mac の側で読んだ診断の報告では、tap が最後まで始まっておらず、Zoom の `AudioDeviceStart` が 14 秒おきに時間切れ `0x3C` になっていた。ほかの録音アプリにも同じ報告と同じ直しがある。0.8.8 で直ったかは、その Mac での確かめ待ち）。マイクを先に、tap を後に始める順は変えない
+  - 集約デバイスの auto-start（`kAudioAggregateDeviceTapAutoStartKey`）は**使わない**（0.8.8 から）。付けると、何か鳴るまで tap が始まらない（実測）。そのあいだ macOS がほかのアプリのマイクの開始も待たせると見ている（見立て。別の Mac では再現しない）。0.8.7 までは付けていて、何も鳴っていないときに録音を始めると、あとから入る Zoom が「接続しています...」から進まなかった（症状が出た Mac からの報告では、tap が最後まで始まっておらず、Zoom の `AudioDeviceStart` が 14 秒おきに時間切れ `0x3C` になっていた。ほかの録音アプリにも同じ報告と同じ直しがある。0.8.8 で直ったかは、症状が出た Mac での確かめ待ち）。マイクを先に、tap を後に始める順は変えない
   - 音の形式は、tap が言う形式ではなく、集約デバイスの入力ストリームの形式で読む。録音中に変わったら作り直す（第 5.7.1 節）
   - 作成・開始・停止の呼び出しが戻らず待つのをやめたときは、その時点で集約デバイスと tap を、それぞれ別のキューから壊す（集約デバイスを壊す呼び出しも戻らないときは、1 秒待って tap だけ先に壊す）（残るとほかのアプリのマイクを待たせ続けうるため）。アプリが強制終了しても、非公開の tap は macOS が外す（macOS 27.3 で約 0.02 秒）
 - マイク: `AVAudioEngine`。スピーカー会議時の回り込み対策としてボイスプロセッシング（エコー除去）を使えるようにする
@@ -214,7 +213,7 @@ Claude Code の設定（`CLAUDE.md` など）に「会議の記録は `<Vault>/M
 
 #### 5.7.1 取りこぼしの検出・回復・表示（2026-11-27 追加）
 
-無音検知（上）は「音が小さい・届かない」を知らせるだけで、原因を区別しない。仕事用の Mac で、システム音トラックが「コールバックは来ているのに中身がちょうど 0」のまま会議の大半を過ごし、アプリが何も知らせずに正常終了した。これを録音中に見つけて回復を試み、回復できなかった分を議事録を読む前に分かるようにする。
+無音検知（上）は「音が小さい・届かない」を知らせるだけで、原因を区別しない。システム音トラックが「コールバックは来ているのに中身がちょうど 0」のまま録音が続き、アプリが何も知らせずに正常終了することがあった。これを録音中に見つけて回復を試み、回復できなかった分を議事録を読む前に分かるようにする。
 
 - **疑う条件**: システム音は「全部ゼロ」や「コールバック無し」だけでは故障と言えない（誰も鳴らしていなければゼロが続くのが正常。0.8.7 までは、録り始めから誰かが音を出すまでコールバック自体が来なかった）。そこで 250 ms ごとに、自分以外のプロセスが音声出力を動かしているかを HAL に聞く（`kAudioHardwarePropertyProcessObjectList` と `kAudioProcessPropertyIsRunningOutput`。自プロセスと除外 bundle は除く）。**出力中のプロセスがいる間だけ**、ゼロとコールバック無しを疑う。答えが得られないときは疑わない
   - 実測（macOS 27.2）: 再生の開始・終了に 0.5 秒以内で追従する。ただしブラウザーは一時停止の後 約 10 秒、無音の WebAudio や相手がミュートの WebRTC ではずっと「出力中」のままで、このときタップにはちょうど 0 が届く。つまり「アプリが無音を流している」と「タップが音を落としている」は区別できない。文言を「可能性」にとどめるのはこのため
@@ -877,19 +876,19 @@ graph LR
 
 ## 付録 A. 機材の識別子の実測（スパイク項目 4）
 
-Intel MacBook Pro / macOS 26.6.2 で、利用者の機材をつないで Core Audio の値を記録したもの。第 11.1・11.2 節の根拠。USB は機材が無く未測定。
+Intel Mac / macOS 26.6.2 で、機材をつないで Core Audio の値を記録したもの。第 11.1・11.2 節の根拠。USB は機材が無く未測定。
 
 | 機材 | 名前 | `DeviceUID` | `ModelUID` | `TransportType` | ch | UID の安定性 |
 |---|---|---|---|---|---|---|
 | 内蔵マイク | MacBook Proのマイク | `BuiltInMicrophoneDevice` | `Digital Mic` | BuiltIn | in 1 | 固定（DataSource `imic`） |
-| Shokz 入力 | OpenRun Pro 2 by Shokz | `A8-F5-E1-xx-xx-xx:input` | `0 0` | Bluetooth | in 1 | 3 回の接続（再接続 2 回）で同一 |
-| Shokz 出力 | OpenRun Pro 2 by Shokz | `A8-F5-E1-xx-xx-xx:output` | `0 0` | Bluetooth | out 2 | 3 回の接続（再接続 2 回）で同一 |
+| Bluetooth 入力 | Bluetooth Headset | `xx-xx-xx-xx-xx-xx:input` | `0 0` | Bluetooth | in 1 | 3 回の接続（再接続 2 回）で同一 |
+| Bluetooth 出力 | Bluetooth Headset | `xx-xx-xx-xx-xx-xx:output` | `0 0` | Bluetooth | out 2 | 3 回の接続（再接続 2 回）で同一 |
 | 3.5mm 入力 | 外部マイク | `BuiltInHeadphoneInputDevice` | `Codec Input` | BuiltIn | in 1 | 2 回とも同一（DataSource `emic`） |
 | 3.5mm 出力 | 外部ヘッドフォン | `BuiltInHeadphoneOutputDevice` | `Codec Output` | BuiltIn | out 2 | 2 回とも同一（出力 DataSource `hdpn`） |
 
 - manufacturer はすべて `Apple Inc.`。Bluetooth も機材メーカー名ではなくドライバの値なので、識別に使えない
-- `AudioDeviceID` は接続のたびに新しい値が振られる（Shokz 入力は 149 → 161 → 172、3.5mm 入力は 184 → 196）
-- 出現順はどちらも出力が先。Shokz は入力が 3〜26 ms 後、3.5mm は入力が 0.78 秒後（1 回目）／4 ms 後（2 回目）
+- `AudioDeviceID` は接続のたびに新しい値が振られる（Bluetooth 入力は 149 → 161 → 172、3.5mm 入力は 184 → 196）
+- 出現順はどちらも出力が先。Bluetooth は入力が 3〜26 ms 後、3.5mm は入力が 0.78 秒後（1 回目）／4 ms 後（2 回目）
 - `dataSourceChanged` は一度も出なかった（内蔵マイクの DataSource は `imic` のまま）
 - 既定入力は、入力の追加から 1〜10 ms 後に接続した機材へ切り替わり、切断では削除から 17〜72 ms 後に内蔵マイクへ戻った
 - 3.5mm のイヤホンにマイクが無い場合も `外部マイク` が現れるかは見ていない

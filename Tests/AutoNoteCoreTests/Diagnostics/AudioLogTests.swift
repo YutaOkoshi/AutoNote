@@ -83,14 +83,14 @@ import AutoNoteTestSupport
         log.notice("tap created")
         log.error("start timeout")
         log.fileOnly("device \"Desk Speakers\"")
-        log.notice("input device added: AC-90-85-12-AB-CD:input")
+        log.notice("input device added: AA-BB-CC-12-AB-CD:input")
         file.flush()
         let text = (try? String(contentsOf: file.url, encoding: .utf8)) ?? ""
         #expect(text.contains(" N [ProcessTapSource] tap created\n"))
         #expect(text.contains(" E [ProcessTapSource] start timeout\n"))
         #expect(text.contains(" N [ProcessTapSource] device \"Desk Speakers\"\n"))
         // No line keeps a Bluetooth address, whoever wrote it.
-        #expect(text.contains("input device added: xx-xx-xx-xx-xx-xx:input") && !text.contains("AC-90"))
+        #expect(text.contains("input device added: xx-xx-xx-xx-xx-xx:input") && !text.contains("AA-BB"))
     }
 
     @Test func withoutAFileNothingIsWrittenAnywhereOnDisk() {

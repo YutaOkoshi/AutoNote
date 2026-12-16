@@ -10,7 +10,7 @@
 #                  --reset を付けると許可があっても「初回」からやり直す。
 #   audio-denied   許可なしの挙動（利用者が許可をオフにして再起動した後に回す）
 #   dictation      DictationTranscriber が音声認識の許可なしで動くか
-#   bt-silence     BT 出力で無音時に IOProc が止まるか（出力を Shokz にして 1 回、内蔵スピーカーにして 1 回）
+#   bt-silence     BT 出力で無音時に IOProc が止まるか（出力を Bluetooth のヘッドセットにして 1 回、内蔵スピーカーにして 1 回）
 #
 # 記録先: docs/superpowers/research/2026-10-24-spike-raw/tcc-check.log（追記。Bluetooth の UID は下 3 オクテットを伏せる）
 # 許可ダイアログはこのスクリプトでは押さない。出ていれば記録して、利用者に頼む内容を最後に表示する。
@@ -353,7 +353,7 @@ phase_bt_silence() {
     wait "${snd}"
     wait_devlog "${from}" 'system end' 300 || rec "dev-checks.log: 'system end' が 300 秒以内に出なかった"
     devlog_since "${from}"
-    TODO+=("Shokz（OpenRun Pro 2）と内蔵スピーカーの両方で 1 回ずつ回す: 出力を切り替えて scripts/tcc-check.sh bt-silence（今回の出力: ${dev:-unknown}）")
+    TODO+=("Bluetooth のヘッドセットと内蔵スピーカーの両方で 1 回ずつ回す: 出力を切り替えて scripts/tcc-check.sh bt-silence（今回の出力: ${dev:-unknown}）")
 }
 
 case "${PHASE}" in audio-persist|audio-denied|dictation|bt-silence) ;; *) sed -n '2,21p' "$0"; exit 2 ;; esac

@@ -49,7 +49,7 @@ Apple Silicon でしか動かない
 前提と制約
 3.1 環境
 項目、内容
-開発・利用機 1、MacBook Pro 2020、Intel Core i7-1068NG7（4 コア 2.3GHz）、32GB、Intel Iris Plus、macOS 26.6.2
-利用機 2、Apple Silicon の Mac（機種未定）。
+対象の Mac 1、Intel Core i7（4 コア）、Intel の内蔵 GPU、macOS 26.6.2
+対象の Mac 2、Apple Silicon の Mac（機種は問わない）。
 macOS 26 以上を前提にしてよい
 最低 OS、macOS 26.0 ［私の判断。

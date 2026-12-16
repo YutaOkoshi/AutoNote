@@ -35,7 +35,7 @@ private func zeroPolicy(_ tweak: (inout MicrophoneRecoveryPolicy) -> Void = { _ 
     return p
 }
 
-/// An input that calls back with nothing but exact zeros (seen on a real Mac for most of a meeting): rebuilt like a
+/// An input that calls back with nothing but exact zeros (seen on a real Mac): rebuilt like a
 /// stalled one, but never given up on, because a headset's mute button looks the same.
 @Suite struct MicrophoneZeroRecoveryTests {
     private let time = StepClock()

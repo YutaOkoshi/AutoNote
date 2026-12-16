@@ -1,13 +1,13 @@
-# 2026-10-30 12:00 の録音停止の調査（2026-11-01）
+# 操作していないのに録音が止まった件の調査（2026-11-01）
 
-2026-10-30 12:00:00 に、利用者が何も押していないのに録音が止まり、1.6 秒後に新しい録音が始まった。開始・停止の理由が unified log に残っていなかったため、原因は分かっていない。開始・停止の理由をログに残す版（Spec F4 §5）を作り、その版で §5.2 の候補 1〜3 を確かめた。
+何も押していないのに録音が止まり、1.6 秒後に新しい録音が始まった。開始・停止の理由が unified log に残っていなかったため、原因は分かっていない。開始・停止の理由をログに残す版（Spec F4 §5）を作り、その版で §5.2 の候補 1〜3 を確かめた。
 
 ## 結論
 
 | 候補 | 結果 | 根拠 |
 |---|---|---|
 | 1(a) 録音中に `final_model` を変える | 再現しなかった | 保存のあとも録音が続いた。キューの作り直し・ホットキーの登録し直しは走ったが、状態遷移は起きなかった（下のログ A） |
-| 1(b) 録音中に `live_summary_enabled` を false → true にする | 再現しなかった | 同上（ログ B）。10/30 と同じ「約 9 秒おきの 2 回の保存」でも止まらなかった（ログ C） |
+| 1(b) 録音中に `live_summary_enabled` を false → true にする | 再現しなかった | 同上（ログ B）。報告と同じ「約 9 秒おきの 2 回の保存」でも止まらなかった（ログ C） |
 | 2 ショートカットの誤作動 | 経路はある（試せなかった） | ⌃⌥R は Carbon の `RegisterEventHotKey` で全アプリ共通に受け取るので、他のアプリやキー割り当てツールが同じ組み合わせを送れば録音はトグルする。2 回届けば「停止 → 開始」になる。実験時は画面がロック中で、キー入力を送れなかった |
 | 3 ヘッドセットのボタン・Bluetooth のプロファイル切り替え | ボタン: 経路なし。プロファイル切り替え: すぐ止める経路はない | 下の「候補 2・3 のコード読み」 |
 
@@ -23,7 +23,7 @@
 ### この方法で確かめていないこと
 
 - 設定ウィンドウの表示・タブの切り替え・コントロールの操作そのもの（SwiftUI の画面の動き）
-- ログイン項目の登録（`SMAppService.mainApp.register()`）。`AUTONOTE_DATA_DIR` を設定した起動では、ルール X22 によりログイン項目を触らない（ログは `login item leftAlone`）。10/30 の 11:59:40 と 11:59:49 にあった `smd` への接続はこれにあたる。実機アプリが `/Applications` 以外から動いていると状態が `notFound` になり、保存のたびに `register()` が呼ばれうる（`LoginItem.needsReconciling`）。ただし登録はプロセスの中の録音を止めない。10/30 の停止と開始は同じ PID の中で起きている（調査メモの `HALC_ProxyIOContext ... ending the transport` → `AVAudioEngine stop`）ので、この経路が原因とは考えにくい
+- ログイン項目の登録（`SMAppService.mainApp.register()`）。`AUTONOTE_DATA_DIR` を設定した起動では、ルール X22 によりログイン項目を触らない（ログは `login item leftAlone`）。報告のあったときの `smd` への接続はこれにあたる。実機アプリが `/Applications` 以外から動いていると状態が `notFound` になり、保存のたびに `register()` が呼ばれうる（`LoginItem.needsReconciling`）。ただし登録はプロセスの中の録音を止めない。報告の停止と開始は同じ PID の中で起きている（調査メモの `HALC_ProxyIOContext ... ending the transport` → `AVAudioEngine stop`）ので、この経路が原因とは考えにくい
 
 ## ログ（抜粋、実験アプリ PID 48398）
 
@@ -54,7 +54,7 @@ B. 1(b) `live_summary_enabled` を false → true:
 16:11:28.665 [devices] recording -> idle on manualStop (origin: cli, stop: manual, meeting: 20261101-1610-412f)
 ```
 
-C. 10/30 と同じ並び（録音開始 → 16 秒後に `final_model` → 9 秒後に `live_summary_enabled` false → true → 30 秒待つ）:
+C. 報告と同じ並び（録音開始 → 16 秒後に `final_model` → 9 秒後に `live_summary_enabled` false → true → 30 秒待つ）:
 
 ```
 16:11:55.978 [devices] idle -> recording on manualStart (origin: cli)
@@ -72,8 +72,8 @@ C. 10/30 と同じ並び（録音開始 → 16 秒後に `final_model` → 9 秒
 - 設定の保存から録音の停止につながる呼び出しはない
 - ショートカット: `HotKeyCenter` は Carbon の `RegisterEventHotKey` で ⌃⌥R などを登録し、`kEventHotKeyPressed` を受けると `AppModel.toggleRecording` を呼ぶ。この仕組みはどのアプリが前面でも動き、受けたイベントが本物のキー入力か、合成されたものかを区別しない
   - 別の経路: メニューバーのメニュー項目「録音開始」「停止」「一時停止」にも同じキーが割り当てられている（`MenuBarContent.swift`、`.keyboardShortcut`）。メニューを開いているあいだは、こちらでも反応しうる
-  - 10/30 の調査メモには「ショートカットは押されてもログが残らない」とある。しかし `hotkey pressed: …` は 2026-10-27 のコミット `56af969` から `notice` で出ている。10/30 のビルドにこの行が入っていて、かつ当時の unified log に subsystem の行が残っていたのなら、ショートカット経由ではなかったことになる
-  - 確かめられなかった理由: 11/01 の時点で 10/30 のログはかなり消えており、調査メモが引用した PID 94028 の行も、`com.yutaokoshi.autonote` の行も取り出せなかった
+  - 当時の調査メモには「ショートカットは押されてもログが残らない」とある。しかし `hotkey pressed: …` は 2026-10-27 のコミット `56af969` から `notice` で出ている。当時のビルドにこの行が入っていて、かつ当時の unified log に subsystem の行が残っていたのなら、ショートカット経由ではなかったことになる
+  - 確かめられなかった理由: 調査の時点で当時のログはかなり消えており、調査メモが引用した行も、`com.yutaokoshi.autonote` の行も取り出せなかった
   - 今の版で見分けられること: ショートカットなら `hotkey pressed: toggleRecording` と `origin: hotkey` が並ぶ。メニューのキー割り当てなら `origin: menu` が出て、`hotkey pressed` は出ない
 - ヘッドセットのボタン: `MPRemoteCommandCenter`（MediaPlayer）、メディアキー（`NX_KEYTYPE_*`、`NSEvent` の systemDefined）、`IOHID`、`CGEventTap`、グローバルなイベントモニタは、どれもアプリのコードに無い（`grep` で確認）。アプリがヘッドセットのボタンを受け取る経路はない
 - Bluetooth のプロファイル切り替え: アプリが見ているのは Core Audio の機材一覧の変化（`CoreAudioHardware` が system object の機材一覧に listener を付けている）だけである
