@@ -4,13 +4,20 @@
 // No windows, nothing written: callbacks are only counted. It never launches Zoom.
 //
 //   zoom-hang-probe list
-//   zoom-hang-probe hold  --device bt|builtin|<id> --procs 1|2 --seconds S [--gap-ms 300]
+//   zoom-hang-probe playing     which processes run audio output right now (an auto-start tap starts only once one does)
+//   zoom-hang-probe permission  may this process record the microphone and system audio (asks nothing, shows nothing)
+//   zoom-hang-probe hold  --device bt|builtin|<id> --procs 0|1|2 --seconds S [--gap-ms 300] [--tap none|autostart|plain] [--exclude-playing]
+//       --tap: also the system-audio tap and its private aggregate, made after the microphone like AutoNote does.
+//       autostart = the dictionary of AutoNote 0.8.7 and earlier, plain = the same with auto-start off (0.8.8).
+//       --exclude-playing: the tap leaves out every process that plays right now, so it hears nothing, as on a quiet Mac.
 //   zoom-hang-probe start --device bt|builtin|<id> --api ioproc|auhal|out|vpio [--run 3] [--timeout 30]
-//                         [--buffer FRAMES] [--set-rate HZ]
+//                         [--buffer FRAMES] [--set-rate HZ] [--delay S]
+//       --delay: look the devices up, then wait this long before the start, like a meeting app that was open already.
 // Lines that start with RESULT carry the call, its status (0 = ok, STUCK = did not return within --timeout) and seconds.
 import Foundation
 import CoreAudio
 import AudioToolbox
+import AVFoundation
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let t0 = DispatchTime.now().uptimeNanoseconds
@@ -63,6 +70,56 @@ func resolve(_ spec: String) -> AudioObjectID {
     return pick
 }
 
+/// Processes that run audio output now, without this one: the process object, and bundle identifier and pid only.
+func playing() -> [(id: AudioObjectID, text: String)] {
+    var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    var size: UInt32 = 0
+    AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size)
+    var ids = [AudioObjectID](repeating: 0, count: Int(size) / 4)
+    AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &a, 0, nil, &size, &ids)
+    return ids.compactMap { id in
+        guard prop(id, kAudioProcessPropertyIsRunningOutput, kAudioObjectPropertyScopeGlobal, UInt32(0)) == 1,
+              let pid = prop(id, kAudioProcessPropertyPID, kAudioObjectPropertyScopeGlobal, pid_t(-1)), pid != getpid() else { return nil }
+        var b = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyBundleID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var u: Unmanaged<CFString>?; var n = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        let bundle = AudioObjectGetPropertyData(id, &b, 0, nil, &n, &u) == noErr ? (u?.takeRetainedValue() as String? ?? "") : ""
+        return (id, "\(bundle.isEmpty ? "(no bundle id)" : bundle) pid \(pid)")
+    }
+}
+/// TCC's own answer for system audio: 0 allowed, 1 denied, 2 not asked yet, -1 unknown. Never shows a dialog.
+func systemAudioPermission() -> Int32 {
+    typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
+    guard let lib = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW),
+          let f = dlsym(lib, "TCCAccessPreflight") else { return -1 }
+    return unsafeBitCast(f, to: Preflight.self)("kTCCServiceAudioCapture" as CFString, nil)
+}
+
+/// AutoNote's system-audio tap: a global stereo tap in a private aggregate of its own, one IOProc.
+struct Tap { var tap: AudioObjectID, aggregate: AudioObjectID, proc: AudioDeviceIOProcID, counter: Counter }
+/// `exclude`: processes the tap leaves out. With whoever plays now left out, the tap hears nobody, as on a quiet Mac.
+func openTap(autoStart: Bool, exclude: [AudioObjectID]) -> Tap {
+    let desc = CATapDescription(stereoGlobalTapButExcludeProcesses: exclude)
+    desc.name = "zoom-hang-probe"; desc.isPrivate = true; desc.muteBehavior = .unmuted
+    var tap = AudioObjectID(0), aggregate = AudioObjectID(0)
+    var st = AudioHardwareCreateProcessTap(desc, &tap)
+    guard st == noErr else { log("AudioHardwareCreateProcessTap failed \(st)"); exit(4) }
+    st = AudioHardwareCreateAggregateDevice([
+        kAudioAggregateDeviceNameKey: "zoom-hang-probe",
+        kAudioAggregateDeviceUIDKey: "com.yutaokoshi.autonote.probe." + UUID().uuidString,
+        kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false,
+        kAudioAggregateDeviceTapAutoStartKey: autoStart,
+        kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: desc.uuid.uuidString, kAudioSubTapDriftCompensationKey: true] as [String: Any]],
+    ] as [String: Any] as CFDictionary, &aggregate)
+    guard st == noErr else { log("AudioHardwareCreateAggregateDevice failed \(st)"); AudioHardwareDestroyProcessTap(tap); exit(4) }
+    let c = Counter(), p = makeProc(aggregate, DispatchQueue(label: "tap", qos: .userInteractive), c)
+    let (started, dt) = timed("hold AudioDeviceStart(tap)", timeout: 30) { AudioDeviceStart(aggregate, p) }
+    log("hold tap (auto-start \(autoStart ? "on" : "off")) AudioDeviceStart -> \(started.map(String.init) ?? "STUCK") in \(String(format: "%.3f", dt)) s")
+    return Tap(tap: tap, aggregate: aggregate, proc: p, counter: c)
+}
+func closeTap(_ t: Tap) {
+    log("tap released: stop=\(AudioDeviceStop(t.aggregate, t.proc)) proc=\(AudioDeviceDestroyIOProcID(t.aggregate, t.proc)) aggregate=\(AudioHardwareDestroyAggregateDevice(t.aggregate)) tap=\(AudioHardwareDestroyProcessTap(t.tap))")
+}
+
 var args = Array(CommandLine.arguments.dropFirst())
 let mode = args.first ?? "list"
 func opt(_ k: String, _ def: String) -> String {
@@ -111,6 +168,13 @@ case "list":
     let def = prop(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, AudioObjectID(0)) ?? 0
     print("default input #\(def)")
 
+case "playing":
+    print(playing().isEmpty ? "nobody" : playing().map(\.text).joined(separator: "\n"))
+
+case "permission":
+    print("microphone \(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) (3 = allowed)")
+    print("system audio \(systemAudioPermission()) (0 = allowed)")
+
 case "hold":
     let d = resolve(opt("device", "bt")), procs = Int(opt("procs", "2"))!, secs = Double(opt("seconds", "40"))!
     let gap = Double(opt("gap-ms", "300"))! / 1000
@@ -125,13 +189,31 @@ case "hold":
         opened.append((p, c))
         if i + 1 < procs { Thread.sleep(forTimeInterval: gap) }
     }
+    let tapMode = opt("tap", "none")
+    // Without the permission a tap's start would put up a dialog and wait for it inside the audio server.
+    if tapMode != "none", systemAudioPermission() != 0 { log("no permission to record system audio: no tap made"); exit(5) }
+    let others = args.contains("--exclude-playing") ? playing() : []
+    if !others.isEmpty { log("tap leaves out: \(others.map(\.text).joined(separator: ", "))") }
+    let tap = tapMode == "none" ? nil : openTap(autoStart: tapMode == "autostart", exclude: others.map(\.id))
+    // SIGTERM ends the hold early through the same cleanup.
+    final class Flag: @unchecked Sendable { private let l = NSLock(); private var v = false
+        var on: Bool { l.lock(); defer { l.unlock() }; return v }
+        func set() { l.lock(); v = true; l.unlock() } }
+    let quit = Flag()
+    signal(SIGTERM, SIG_IGN)
+    let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+    term.setEventHandler { quit.set() }
+    term.resume()
     log("HOLD READY")
     let end = Date().addingTimeInterval(secs)
-    while Date() < end {
-        Thread.sleep(forTimeInterval: 1)
-        log("hold callbacks/s " + opened.enumerated().map { i, o in let (n, nz) = o.1.take(); return "#\(i)=\(n)(nz \(nz))" }.joined(separator: " ")
+    var ticks = 0
+    while Date() < end, !quit.on {
+        Thread.sleep(forTimeInterval: 0.1); ticks += 1
+        guard ticks % 10 == 0 else { continue }
+        log("hold callbacks/s " + (tap.map { let (n, nz) = $0.counter.take(); return "tap=\(n)(nz \(nz)) " } ?? "") + opened.enumerated().map { i, o in let (n, nz) = o.1.take(); return "#\(i)=\(n)(nz \(nz))" }.joined(separator: " ")
             + " rate=\(prop(d, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, Float64(0)) ?? 0)")
     }
+    if let tap { closeTap(tap) }
     for (p, _) in opened.reversed() { AudioDeviceStop(d, p); AudioDeviceDestroyIOProcID(d, p) }
     log("hold released")
 
@@ -139,6 +221,8 @@ case "start":
     let d = resolve(opt("device", "bt")), api = opt("api", "ioproc")
     let run = Double(opt("run", "5"))!, timeout = Double(opt("timeout", "30"))!
     log("START role (\(api)): \(describe(d))")
+    _ = devices().map(describe)
+    Thread.sleep(forTimeInterval: Double(opt("delay", "0"))!)
     func setProp<T>(_ sel: AudioObjectPropertySelector, _ v: T, _ label: String) {
         var a = AudioObjectPropertyAddress(mSelector: sel, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
         var val = v
