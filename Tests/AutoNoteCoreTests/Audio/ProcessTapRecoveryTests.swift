@@ -269,6 +269,163 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         await src.stop()
     }
 
+    /// A meeting in a room without a meeting app: the tap delivers zeros for half an hour. That is not a broken tap:
+    /// no rebuild, nothing told, nothing counted as lost. A sound at the end is taken as it comes.
+    @Test func halfAnHourOfSilentBuffersIsHealthy() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false; hw.outputRoute = "speakers"
+        let level = Mutex<Float>(0)
+        let src = source(hw, host)
+        let failure = FailureMessage(); let told = Seconds()
+        src.health?.setFailureObserver { failure.set($0) }
+        src.health?.setNotArrivingObserver { told.add($0 ?? -1) }
+        try await src.start { _ in }
+        await settle(src)
+        let feeder = feedTap(hw, host: host) { level.withLock { $0 } }
+        defer { feeder.cancel() }
+        await settle(src, fed: true)
+        for _ in 0..<60 { host.advance(30); await settle(src, fed: true) }
+        #expect(src.health?.closeWindow().state == .nobodyPlaying)
+        hw.othersPlaying = true; level.withLock { $0 = 0.25 }
+        await settle(src, fed: true)
+        for _ in 0..<10 { host.advance(1); await settle(src, fed: true) }
+        #expect(creations(hw) == 1)
+        #expect(src.health?.restarts == 0)
+        #expect(failure.message == nil && told.all.isEmpty)
+        let health = SourceHealth.summary(track: .system, sources: [try #require(src.health)], endSeconds: host.seconds(fromHostTicks: host.hostTime()))
+        #expect(AudioLossRule.lostSeconds(health) == 0)
+        await src.stop()
+        #expect(creations(hw) == destructions(hw))
+    }
+
+    /// The aggregate's rate changes under a running tap (the headset switches to its call profile): the tap is built
+    /// again for the new format, whoever plays, once, and neither the zeros' nor the stall's budget pays for it.
+    @Test func aChangeOfTheDeliveredFormatRebuildsTheTapOnce() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        hw.streamFormat = FakeTapHardware.float32(rate: 48_000, channels: 2)
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        #expect(creations(hw) == 1)
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        #expect(await rebuilt(src, 1))
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 1)
+        hw.streamFormat = nil                                    // no answer is not a change
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 1)
+        await src.stop()
+        #expect(creations(hw) == destructions(hw))
+    }
+
+    /// The shape of the Zoom hang: another app runs its microphone while this tap has not called back once. Said in the
+    /// log once per stretch; nothing is rebuilt for it. A tap that calls back is never asked about.
+    @Test func saysWhenAnotherAppsMicrophoneMayBeWaitingBehindATapThatHasNotStarted() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false; hw.othersRunningInput = false
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        host.advance(6); await settle(src)
+        #expect(await src.inputWatchWarnings == 0)               // no callbacks, but nobody is waiting
+        hw.othersRunningInput = true
+        await settle(src)
+        host.advance(4); await settle(src)
+        #expect(await src.inputWatchWarnings == 0)               // 4 s: a start may take that long
+        host.advance(1.1); await settle(src)
+        #expect(await src.inputWatchWarnings == 1)
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.inputWatchWarnings == 1)               // once per stretch
+        #expect(creations(hw) == 1)
+
+        let feeder = feedTap(hw, host: host) { 0 }               // the tap runs: whatever others do, it holds up nobody
+        await settle(src, fed: true)
+        let asked = hw.inputQuestions
+        for _ in 0..<5 { host.advance(1); await settle(src, fed: true) }
+        #expect(hw.inputQuestions == asked)
+        feeder.cancel(); await feeder.value
+        await settle(src)                                        // the last callbacks are seen before the clock moves
+        host.advance(5.1); await settle(src); host.advance(5.1); await settle(src)
+        #expect(await src.inputWatchWarnings == 2)               // and a later stretch is said again
+        await src.stop()
+    }
+
+    /// A format that keeps flipping does not keep the audio server busy: rebuilds for it are spaced out.
+    @Test func rebuildsForTheFormatAreSpacedOut() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        let formats = [FakeTapHardware.float32(rate: 48_000, channels: 2), FakeTapHardware.float32(rate: 16_000, channels: 1)]
+        hw.streamFormat = formats[0]
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        hw.streamFormat = formats[1]
+        #expect(await rebuilt(src, 1))
+        hw.streamFormat = formats[0]
+        await settle(src)
+        #expect(await src.finishedRebuilds == 1)                 // not at once
+        host.advance(2.1)
+        #expect(await rebuilt(src, 2))
+        hw.streamFormat = formats[1]
+        host.advance(2.1); await settle(src)
+        #expect(await src.finishedRebuilds == 2)                 // and further apart each time
+        host.advance(2)
+        #expect(await rebuilt(src, 3))
+        await src.stop()
+    }
+
+    /// Asking the tap's own aggregate may hang where the question about other processes does not: the watch for zeros
+    /// goes on without the format.
+    @Test func aFormatThatCannotBeReadDoesNotStopTheWatchForZeros() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = true
+        let src = source(hw, host) { $0.probeTimeout = .milliseconds(50); $0.stallTimeout = 1_000 }
+        try await src.start { _ in }
+        await settle(src)
+        hw.streamFormatHold.hold()
+        defer { hw.streamFormatHold.release() }
+        let feeder = feedTap(hw, host: host) { 0 }
+        await settle(src, fed: true)
+        host.advance(6); await settle(src, fed: true) { hw.calls.contains("destroyTap") }
+        #expect(await soon { hw.calls.contains("destroyTap") })  // the rebuild for zeros began
+        #expect(!hw.streamFormatHold.expired)
+        hw.streamFormatHold.release()
+        feeder.cancel(); await feeder.value
+        await src.stop()
+    }
+
+    /// The aggregate's stream cannot be read before the tap runs, so the bring-up takes the tap's own format. The
+    /// rebuild is for the format that was seen, not for what a fresh aggregate says: one, not one every two seconds.
+    @Test func aFormatThatShowsOnlyAfterTheStartTakesOneRebuild() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        hw.streamFormatWaitsForStart = true
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        let src = source(hw, host)
+        try await src.start { _ in }
+        #expect(await rebuilt(src, 1))
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 1)
+        await src.stop()
+    }
+
+    /// A tap that was delivering is down because the rebuild for its new format failed: it is tried again soon (a
+    /// headset between two profiles), not after the zeros' long waits, and without using up the zeros' rebuilds.
+    @Test func aFailedRebuildForTheFormatIsTriedAgainSoon() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        hw.streamFormat = FakeTapHardware.float32(rate: 48_000, channels: 2)
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        hw.failOn = "createAggregate"
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        #expect(await rebuilt(src, 1))
+        host.advance(0.6)
+        #expect(await rebuilt(src, 2))
+        hw.failOn = nil
+        host.advance(1.1)
+        #expect(await rebuilt(src, 3))                           // up again
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 3)
+        await src.stop()
+        #expect(hw.calls.filter { $0 == "createTap" }.count == hw.calls.filter { $0 == "destroyTap" }.count)
+    }
+
     @Test func anUnknownAnswerAboutOtherProcessesNeverRebuilds() async throws {
         let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = nil
         let src = source(hw, host)

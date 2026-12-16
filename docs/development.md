@@ -32,7 +32,7 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 - Bluetooth ヘッドセットの実機確認: `scripts/bt-verify.sh --bt-name <名前の一部>`。ヘッドセットの切断・接続（blueutil）、一時プロファイルの Chrome で鳴らすトーンや WebRTC のループバック、独立したタップでの計測を、人の手なしで回す。修正前と修正後のビルドを比べられる。入力・出力が動作中なら始めない。結果は `summary.md`・`results.json`。修正は v0.7.0 で main に入ったので、既定の探し方でも `--build-before` でも修正前のビルドは得られない。修正前と比べるなら v0.7.0 より前のコミットを自分でビルドして `--before-app` で渡し、修正後だけを見るなら `--plan baseline,verify` を使う（既定の計画のままだと `✗ before app missing` で止まり、`--dry-run` も安全条件の表示まで進まない）。実機の実行は、待機中の `/Applications` の AutoNote を実験の間だけ終了して、終わったら起動し直す（録音中なら始めない）。`--dry-run` は何も起動・終了せず、足りない前提（修正前・修正後のアプリなど）を表示するだけで終了コード 0 を返す。`scripts/e2e-check.sh` の項目 17 は、構文・計測プログラムのコンパイル・`--dry-run` だけを見る
 - CI と同じ .app を手元で作るなら `AUTONOTE_BUILD_ARCHS="arm64 x86_64" AUTONOTE_CODESIGN_IDENTITY=- scripts/build-app.sh release`（`AUTONOTE_BUILD_ARCHS` を付けなければホストのアーキテクチャだけ、`AUTONOTE_CODESIGN_IDENTITY` を付けなければ `AutoNote Dev` で署名）
 
-- 「録音中に Zoom を開くと固まる」の切り分け: `scripts/zoom-hang-check.sh [--mode idle|recording]`。Zoom を起動せず、試験プログラム（`scripts/zoom-hang-probe.swift`）が AutoNote の役と別のアプリの役をして、あとから開いたマイクの開始が時間切れになるかを計る。起きた Mac で回す手順と結果の読み方は [zoom-hang-check.md](zoom-hang-check.md)
+- 「録音中に Zoom を開くと固まる」の切り分け: `scripts/zoom-hang-check.sh [--mode tap|idle|recording]`。Zoom を起動せず、試験プログラム（`scripts/zoom-hang-probe.swift`）が AutoNote の役と別のアプリの役をして、あとから開いたマイクの開始が時間切れになるかを計る。`--mode tap` は内蔵マイクだけで、システム音声の tap の auto-start の有無を比べる（音を出しているプロセスがあると比べられない。そのときは判定にそう出る）。起きた Mac で回す手順と結果の読み方は [zoom-hang-check.md](zoom-hang-check.md)
 
 ### `AUTONOTE_DATA_DIR`
 

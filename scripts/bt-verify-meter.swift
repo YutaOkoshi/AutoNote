@@ -153,7 +153,7 @@ var fa = addr(kAudioTapPropertyFormat); var asbd = AudioStreamBasicDescription()
 _ = AudioObjectGetPropertyData(tap, &fa, 0, nil, &fsize, &asbd)
 let tapRate = asbd.mSampleRate, tapChannels = Int(max(1, asbd.mChannelsPerFrame))
 let aggDesc: [String: Any] = [kAudioAggregateDeviceNameKey: "bt-verify meter", kAudioAggregateDeviceUIDKey: "bt-verify.meter." + UUID().uuidString,
-                              kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapAutoStartKey: true,
+                              kAudioAggregateDeviceIsPrivateKey: true, kAudioAggregateDeviceIsStackedKey: false, kAudioAggregateDeviceTapAutoStartKey: false,
                               kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: desc.uuid.uuidString, kAudioSubTapDriftCompensationKey: true]]]
 var agg = AudioObjectID(kAudioObjectUnknown)
 guard AudioHardwareCreateAggregateDevice(aggDesc as CFDictionary, &agg) == noErr else { AudioHardwareDestroyProcessTap(tap); print(emit(["error": "AudioHardwareCreateAggregateDevice"])); exit(3) }

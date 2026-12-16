@@ -151,7 +151,8 @@ public final class HALMicrophoneEngine: MicrophoneEngine, @unchecked Sendable { 
         AudioTrace.shared.call("read input stream format", "microphone #\(device)", quiet: true) { readStreamDescription(device) }
     }
 
-    private static func readStreamDescription(_ device: AudioObjectID) -> (Int, AudioStreamBasicDescription)? {
+    /// Also read for the system tap's aggregate (`CoreAudioTapHardware.inputStreamFormat`).
+    static func readStreamDescription(_ device: AudioObjectID) -> (Int, AudioStreamBasicDescription)? {
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput,
                                                  mElement: kAudioObjectPropertyElementMain)
         var size: UInt32 = 0

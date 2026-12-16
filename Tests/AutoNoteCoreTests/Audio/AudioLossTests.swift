@@ -121,8 +121,24 @@ import AutoNoteTestSupport
         #expect(w.state == .normal && w.changedFrom == .noCallbacks)
     }
 
-    /// A tap-only aggregate gets no IO cycle while nothing plays: a window without callbacks in which every poll saw
-    /// nobody playing is `nobody_playing`, not the `no_callbacks` that points at a deaf tap.
+    /// The tap calls back with zeros while nothing plays. Whether that is expected is told by the other processes,
+    /// not by the callbacks: nobody playing is `nobody_playing`, somebody playing is the `all_zero` of a deaf tap.
+    @Test func aWindowOfZerosIsNobodyPlayingOnlyWhileNobodyPlays() {
+        let h = SourceHealth()
+        func window(from t: Double, playing: [Bool], nonZero: Bool = false) -> SourceHealth.WindowState {
+            for (i, p) in playing.enumerated() { h.recordOutputPoll(at: t + Double(i), othersPlaying: p) }
+            h.recordCallback(start: t, duration: 10, nonZero: nonZero)
+            return h.closeWindow().state
+        }
+        #expect(window(from: 0, playing: [false, false, false]) == .nobodyPlaying)
+        #expect(window(from: 10, playing: [true, true, true]) == .allZero)
+        #expect(window(from: 20, playing: [false, true, false]) == .allZero)        // somebody played for a moment
+        #expect(window(from: 30, playing: [false, false], nonZero: true) == .normal)   // sound is sound, whatever the polls say
+        #expect(window(from: 40, playing: []) == .allZero)                          // nobody looked (the microphone)
+    }
+
+    /// A window without callbacks in which every poll saw nobody playing is `nobody_playing`, not the `no_callbacks`
+    /// that points at a deaf tap.
     @Test func aWindowWithoutCallbacksWhileNobodyPlaysIsNotNoCallbacks() {
         let h = SourceHealth()
         for t in [0.0, 2.5, 5.0, 7.5] { h.recordOutputPoll(at: t, othersPlaying: false) }
