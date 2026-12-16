@@ -75,7 +75,7 @@ public final class MeetingAppWatch: @unchecked Sendable {   // `observers` is se
         return "meeting app \(event.rawValue): \(bundleID) pid \(pid)"
     }
 
-    /// `meeting apps running: us.zoom.xos pid 900 since 2026-12-08T18:48:31+09:00 (12 min ago)` or `… none`.
+    /// `meeting apps running: us.zoom.xos pid 900 since 2026-12-01T10:00:00+09:00 (12 min ago)` or `… none`.
     public static func runningLine(_ apps: [App] = running(), now: Date = Date()) -> String {
         guard !apps.isEmpty else { return "meeting apps running: none" }
         return "meeting apps running: " + apps.sorted { ($0.bundleID, $0.pid) < ($1.bundleID, $1.pid) }.map { app in

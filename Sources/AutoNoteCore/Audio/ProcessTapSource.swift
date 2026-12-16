@@ -109,7 +109,7 @@ private final class IOCounters: Sendable {
 /// too, has its private tap removed by the system; measured as well.)
 ///
 /// Recovery: a tap can keep calling back with nothing but zeros, or stop calling back, while other apps play audio
-/// (seen on a real Mac: a whole meeting of exact zeros, and the app said nothing). Zeros alone prove nothing, though:
+/// (seen on a real Mac: a whole recording of exact zeros, and the app said nothing). Zeros alone prove nothing, though:
 /// with nobody playing, a tap delivers zeros (it runs from the start, see `aggregateDescription`). So while running the
 /// source asks a few times a second whether another process plays audio (`TapHardware.otherProcessIsPlayingAudio`)
 /// and rebuilds — tear down, bring up, new ring and drain — only then:
@@ -414,7 +414,7 @@ public actor ProcessTapSource: AudioSource {
             case (nil, _): return .notDetermined
             case (false?, _):
                 // Refused without a denial on record: no dialog can have been answered (the system may not put one
-                // up at all, as on a managed Mac). The check has told nothing, so the tap is tried as before it existed.
+                // up at all). The check has told nothing, so the tap is tried as before it existed.
                 Self.logger.error("system audio permission: the request came back refused but nothing is on record; going ahead without the check")
                 return nil
             }

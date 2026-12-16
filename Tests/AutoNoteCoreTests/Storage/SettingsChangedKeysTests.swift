@@ -8,7 +8,7 @@ import Foundation
         #expect(Settings.changedKeys(from: Settings(), to: Settings()) == [])
     }
 
-    /// The two keys changed at 11:59 on 2026-10-30, in `settings.json` spelling and sorted.
+    /// Two keys changed at once, in `settings.json` spelling and sorted.
     @Test func reportsJSONKeyNamesSorted() {
         var old = Settings()
         old.finalModel = "large-v3-turbo"

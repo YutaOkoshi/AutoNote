@@ -233,7 +233,7 @@ import AutoNoteTestSupport
     }
 
     @Test func bluetoothAddressesAreMaskedInEveryFile() {
-        #expect(DiagnosticsCollector.sanitized("uid AC-90-85-12-AB-CD:input at /Users/someone/x", home: "/Users/someone") == "uid xx-xx-xx-xx-xx-xx:input at ~/x")
+        #expect(DiagnosticsCollector.sanitized("uid AA-BB-CC-12-AB-CD:input at /Users/someone/x", home: "/Users/someone") == "uid xx-xx-xx-xx-xx-xx:input at ~/x")
     }
 
     @Test func theSummaryGivesLocalTime() async throws {

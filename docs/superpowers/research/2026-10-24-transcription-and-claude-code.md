@@ -20,13 +20,13 @@
   | i5-1135G7 4C (Win) | medium | 8 | 24.9 s |
   | i5-8250U 4C (Win) | large | 8 | 61.5 s |
   - 窓長は 30 秒の想定（ページに明記なし）。上は **エンコーダのみ**。デコード時間が別途加わる。
-- 推定（推測）: i7-1068NG7（Ice Lake 4C、AVX2/AVX512 あり）は 1135G7 と同世代。
+- 推定（推測）: 想定する Intel Mac（Ice Lake 4C、AVX2/AVX512 あり）は 1135G7 と同世代。
   - tiny/base/small: エンコード実時間比 ≈ 0.03〜0.3 → **リアルタイム可**。small は余裕が薄く、デコード・同時の録音処理込みで 0.3〜0.5 程度と見る。
   - medium: エンコードだけで ≈ 0.8 → デコード込みで **1.0 前後〜超過。リアルタイムは不可**、会議後バッチなら可（RTF 約 1〜1.5 → 2 時間会議で 2〜3 時間）。
   - large-v3 / large-v3-turbo: エンコーダは large 同サイズなので **RTF 1.3〜2 超（バッチでも 2 時間会議が 3 時間以上）**。turbo はデコーダが軽いだけでエンコーダは同等 → 大差なし（推測）。量子化（q5_0/q8_0）での高速化・精度劣化の Intel 実測は **未確認**。
 - 結論の目安: **リアルタイム用は small（q5_1/q8_0 検討）、base は保険。会議後の高精度版は medium または large-v3-turbo を「放置バッチ」で。**
 - 根拠: whisper.cpp Issue #89 ベンチ集 https://github.com/ggml-org/whisper.cpp/issues/89
-- 不確かな点: 1068NG7 での実測全般、スレッド数・発熱によるスロットリング（MacBook Pro 13 インチ想定、持続負荷で低下の恐れ）。**実装前に `whisper-bench` を実機で取る前提にすべき。**
+- 不確かな点: Intel Mac での実測全般、スレッド数・発熱によるスロットリング（ノート型では持続負荷で低下の恐れ）。**実装前に `whisper-bench` を実機で取る前提にすべき。**
 
 ### A3. 日本語精度と日英混在
 - 結論: モデルが小さいほど日本語は急に悪化。OpenAI Whisper（PyTorch 版）の CER の参考値: CommonVoice8 日本語で large-v3 8.5 / medium 11.5 / small 15.1、より難しい ReazonSpeech で large-v3 14.9 / medium 33.2 / small 41.5（%）。→ **small は会議音声では誤りが目立ち「実用の下限」、清書用には medium 以上が望ましい**（推測を含む）。large-v3-turbo の日本語 CER は **未確認**。

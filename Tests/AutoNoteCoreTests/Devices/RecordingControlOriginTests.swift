@@ -161,8 +161,8 @@ import AutoNoteTestSupport
 
     @Test func logLineSaysWhatAndWhy() {
         let r = RecorderTransitionRecord(from: .recording, to: .idle, event: "manualStop", origin: .hotkey,
-                                         stopReason: .manual, meetingID: MeetingID(rawValue: "2026-10-30-1158"))
-        #expect(r.logLine == "recording -> idle on manualStop (origin: hotkey, stop: manual, meeting: 2026-10-30-1158)")
+                                         stopReason: .manual, meetingID: MeetingID(rawValue: "2026-10-24-1400"))
+        #expect(r.logLine == "recording -> idle on manualStop (origin: hotkey, stop: manual, meeting: 2026-10-24-1400)")
         let ignored = RecorderTransitionRecord(from: .idle, to: .idle, event: "manualStop", origin: .cli,
                                                stopReason: nil, meetingID: nil)
         #expect(ignored.logLine == "idle -> idle on manualStop (origin: cli) ignored")
