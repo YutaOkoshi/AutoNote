@@ -160,6 +160,35 @@ private final class ChunkCollector: Sendable {
         #expect(out.all.allSatisfy { $0.track == .system })
     }
 
+    /// A Bluetooth headset on its call profile: the tap still says 48 kHz stereo while the aggregate delivers 16 kHz
+    /// mono. Read as what the tap says, a second would come out as a third of one.
+    @Test func samplesAreReadInTheFormatTheAggregateDelivers() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); let out = ChunkCollector()
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        let src = ProcessTapSource(clock: .fake(host), hardware: hw)
+        try await src.start(onBuffer: out.onBuffer)
+        for i in 0..<100 {
+            hw.fire(frames: 160, hostTime: host.hostTime(atSeconds: Double(i) * 0.01), sampleTime: Double(i * 160), value: 0.25)
+        }
+        await src.stop()
+        let total = out.all.reduce(0) { $0 + $1.samples.count }
+        #expect(abs(total - 16_000) <= 48)
+    }
+
+    /// A stream format this code cannot read says nothing about the tap: its own format is used, as before.
+    @Test func anUnusableStreamFormatFallsBackToTheTaps() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); let out = ChunkCollector()
+        let src = ProcessTapSource(clock: .fake(host), hardware: hw)
+        var unusable = FakeTapHardware.float32(rate: 0, channels: 2); unusable.mBitsPerChannel = 16
+        hw.streamFormat = unusable
+        try await src.start(onBuffer: out.onBuffer)
+        for i in 0..<100 {
+            hw.fire(frames: 480, hostTime: host.hostTime(atSeconds: Double(i) * 0.01), sampleTime: Double(i * 480), value: 0.25)
+        }
+        await src.stop()
+        #expect(abs(out.all.reduce(0) { $0 + $1.samples.count } - 16_000) <= 48)
+    }
+
     @Test func chunkStartFollowsHostTimeAcrossGap() async throws {
         let host = FakeHostClock(); let hw = FakeTapHardware(); let out = ChunkCollector()
         let src = ProcessTapSource(clock: .fake(host), hardware: hw)

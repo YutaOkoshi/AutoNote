@@ -21,6 +21,9 @@ public protocol TapHardware: Sendable {
     func createTap(_ spec: TapSpec) throws -> (id: AudioObjectID, uuid: String)
     func tapFormat(_ tap: AudioObjectID) throws -> AudioStreamBasicDescription
     func defaultOutputDeviceUID() throws -> String
+    /// What the aggregate's input stream delivers to an IOProc right now; nil when the system does not tell (or it has
+    /// not exactly one input stream). Can differ from `tapFormat`. Read-only; called a few times a second.
+    func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription?
     func createAggregate(_ description: [String: any Sendable]) throws -> AudioObjectID
     func createIOProc(_ device: AudioObjectID, queue: DispatchQueue, block: @escaping AudioDeviceIOBlock) throws -> AudioDeviceIOProcID
     func start(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws
@@ -39,6 +42,7 @@ public protocol TapHardware: Sendable {
 }
 
 extension TapHardware {
+    public func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription? { nil }
     public func routeDescription() -> String { "unavailable" }
     public func otherProcessIsPlayingAudio(excludingBundleIDs: [String]) -> Bool? { nil }
     public func outputRouteToken() -> String? { nil }
@@ -108,6 +112,13 @@ public struct CoreAudioTapHardware: TapHardware {
             AudioHardwareCreateAggregateDevice(dict as CFDictionary, &device)
         }
         return device
+    }
+
+    public func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription? {
+        AudioTrace.shared.call("read input stream format", "tap aggregate #\(aggregate)", quiet: true) {
+            guard let (count, asbd) = HALMicrophoneEngine.readStreamDescription(aggregate), count == 1 else { return nil }
+            return asbd
+        }
     }
 
     public func createIOProc(_ device: AudioObjectID, queue: DispatchQueue, block: @escaping AudioDeviceIOBlock) throws -> AudioDeviceIOProcID {

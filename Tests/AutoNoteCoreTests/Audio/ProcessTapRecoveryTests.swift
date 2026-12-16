@@ -297,6 +297,44 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         #expect(creations(hw) == destructions(hw))
     }
 
+    /// The aggregate's rate changes under a running tap (the headset switches to its call profile): the tap is built
+    /// again for the new format, whoever plays, once, and neither the zeros' nor the stall's budget pays for it.
+    @Test func aChangeOfTheDeliveredFormatRebuildsTheTapOnce() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        hw.streamFormat = FakeTapHardware.float32(rate: 48_000, channels: 2)
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        #expect(creations(hw) == 1)
+        hw.streamFormat = FakeTapHardware.float32(rate: 16_000, channels: 1)
+        #expect(await rebuilt(src, 1))
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 1)
+        hw.streamFormat = nil                                    // no answer is not a change
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.finishedRebuilds == 1)
+        await src.stop()
+        #expect(creations(hw) == destructions(hw))
+    }
+
+    /// A format that keeps flipping does not keep the audio server busy: rebuilds for it are spaced out.
+    @Test func rebuildsForTheFormatAreSpacedOut() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false
+        let formats = [FakeTapHardware.float32(rate: 48_000, channels: 2), FakeTapHardware.float32(rate: 16_000, channels: 1)]
+        hw.streamFormat = formats[0]
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        hw.streamFormat = formats[1]
+        #expect(await rebuilt(src, 1))
+        hw.streamFormat = formats[0]
+        await settle(src)
+        #expect(await src.finishedRebuilds == 1)                 // not at once
+        host.advance(2.1)
+        #expect(await rebuilt(src, 2))
+        await src.stop()
+    }
+
     @Test func anUnknownAnswerAboutOtherProcessesNeverRebuilds() async throws {
         let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = nil
         let src = source(hw, host)

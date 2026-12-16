@@ -11,6 +11,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     private var _failOn: String?
     private var _startDelay: Duration = .zero
     private var _format: AudioStreamBasicDescription
+    private var _streamFormat: AudioStreamBasicDescription?
     private var _othersPlaying: Bool?
     private var _outputRoute: String?
     private var _lastExcludedBundleIDs: [String]?
@@ -27,12 +28,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     private static let procID: AudioDeviceIOProcID = { _, _, _, _, _, _, _ in noErr }
 
     public init() {
-        let channels: UInt32 = 2
-        _format = AudioStreamBasicDescription(
-            mSampleRate: 48_000, mFormatID: kAudioFormatLinearPCM,
-            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
-            mBytesPerPacket: 4 * channels, mFramesPerPacket: 1, mBytesPerFrame: 4 * channels,
-            mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+        _format = Self.float32(rate: 48_000, channels: 2)
     }
 
     public var calls: [String] { lock.withLock { _calls } }
@@ -55,6 +51,20 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
         set { lock.withLock { _format = newValue } }
     }
 
+    /// What the aggregate's input stream says it delivers (not recorded in `calls`); nil: unknown. `fire` delivers it
+    /// when it is set, otherwise `format`.
+    public var streamFormat: AudioStreamBasicDescription? {
+        get { lock.withLock { _streamFormat } }
+        set { lock.withLock { _streamFormat = newValue } }
+    }
+    public static func float32(rate: Double, channels: UInt32) -> AudioStreamBasicDescription {
+        AudioStreamBasicDescription(
+            mSampleRate: rate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked,
+            mBytesPerPacket: 4 * channels, mFramesPerPacket: 1, mBytesPerFrame: 4 * channels,
+            mChannelsPerFrame: channels, mBitsPerChannel: 32, mReserved: 0)
+    }
+
     /// What `otherProcessIsPlayingAudio` answers (not recorded in `calls`). Default nil: unknown.
     public var othersPlaying: Bool? {
         get { lock.withLock { _othersPlaying } }
@@ -68,6 +78,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
         get { lock.withLock { _outputRoute } }
         set { lock.withLock { _outputRoute = newValue } }
     }
+
+    public func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription? { streamFormat }
 
     public func outputRouteToken() -> String? { outputRoute }
 
@@ -129,7 +141,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     /// Does nothing when no block is registered.
     public func fire(frames: Int, hostTime: UInt64, sampleTime: Double, value: Float) {
         guard let block = lock.withLock({ self.block }) else { return }
-        let channels = Int(format.mChannelsPerFrame)
+        let channels = Int((streamFormat ?? format).mChannelsPerFrame)
         var samples = [Float](repeating: value, count: frames * channels)
         var time = AudioTimeStamp()
         time.mHostTime = hostTime

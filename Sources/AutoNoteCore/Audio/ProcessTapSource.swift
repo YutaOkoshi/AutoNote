@@ -43,6 +43,8 @@ public struct SystemTapRecoveryPolicy: Sendable, Equatable {
     public var routeChangeWindow: Double
     /// Zeros for this long despite a rebuild: the owner is told once (`SourceHealth.setNotArrivingObserver`).
     public var notArrivingAfter: Double
+    /// The least time between two rebuilds because the tap's delivered format changed.
+    public var formatRebuildInterval: Double
     /// How long one look waits for the answer about other processes; no answer counts as "nobody plays".
     public var probeTimeout: Duration
 
@@ -50,13 +52,14 @@ public struct SystemTapRecoveryPolicy: Sendable, Equatable {
                 maxConsecutiveFailures: Int = 5, maxRebuilds: Int = 30, rebuildBudgetReset: Double = 60,
                 zeroTimeout: Double = 5, zeroRetryMax: Double = 60, maxZeroRebuilds: Int = 3,
                 zeroTimeoutAfterRouteChange: Double = 2,
-                routeChangeWindow: Double = 10, notArrivingAfter: Double = 60, probeTimeout: Duration = .seconds(1)) {
+                routeChangeWindow: Double = 10, notArrivingAfter: Double = 60, formatRebuildInterval: Double = 2,
+                probeTimeout: Duration = .seconds(1)) {
         self.checkInterval = checkInterval; self.stallTimeout = stallTimeout; self.retryDelay = retryDelay
         self.maxConsecutiveFailures = maxConsecutiveFailures; self.maxRebuilds = maxRebuilds
         self.rebuildBudgetReset = rebuildBudgetReset; self.zeroTimeout = zeroTimeout; self.zeroRetryMax = zeroRetryMax
         self.maxZeroRebuilds = maxZeroRebuilds
         self.zeroTimeoutAfterRouteChange = zeroTimeoutAfterRouteChange; self.routeChangeWindow = routeChangeWindow
-        self.notArrivingAfter = notArrivingAfter; self.probeTimeout = probeTimeout
+        self.notArrivingAfter = notArrivingAfter; self.formatRebuildInterval = formatRebuildInterval; self.probeTimeout = probeTimeout
     }
 
     public static let standard = SystemTapRecoveryPolicy()
@@ -96,6 +99,10 @@ private final class IOCounters: Sendable {
 ///   app opens its own.) These rebuilds never end the source, not even when one leaves the tap down (it is then
 ///   brought up again at the next wait, whatever the count).
 /// Neither while the recording is paused (`SourceHealth.setPaused`).
+///
+/// Format: samples are read in the format the aggregate's input stream has, not the tap's own. (Other recorders report
+/// that the two can differ on a Bluetooth call profile, and the audio then comes out at the wrong speed; not seen
+/// here.) When it changes under a running tap the tap is rebuilt for the new one, whoever plays.
 /// Chunks keep their host-time stamps, so a rebuild's gap is silence on the track's timeline, not a shift.
 public actor ProcessTapSource: AudioSource {
     public static let aggregateUIDPrefix = "com.yutaokoshi.autonote.tap."
@@ -172,6 +179,7 @@ public actor ProcessTapSource: AudioSource {
     private var rebuildsInBudget = 0
     private var healthySince: Double?
     private var nextStallRebuildAt = 0.0
+    private var nextFormatRebuildAt = 0.0
     /// The wait before the next zero rebuild, and how many the current stretch of zeros has had.
     private var zeroWait = 0.0
     private var nextZeroRebuildAt = 0.0
@@ -182,7 +190,7 @@ public actor ProcessTapSource: AudioSource {
     /// The default output device as last seen, and when it was seen to change (until a rebuild or a non-zero sample).
     private var lastRoute: String?
     private var routeChangedAt: Double?
-    /// The tap is down because a rebuild for zeros could not bring it up again.
+    /// The tap is down because a rebuild of a tap that was delivering (zeros, a new format) could not bring it up again.
     private var downAfterZeroRebuild = false
     private var gaveUp = false
 
@@ -214,10 +222,11 @@ public actor ProcessTapSource: AudioSource {
 
     /// Auto-start is off, so `AudioDeviceStart` runs the tap at once and it delivers zeros until somebody plays.
     ///
-    /// On, the start "should wait for the first tap that receives audio" (AudioHardware.h), and the audio server makes
-    /// other processes' input starts wait behind that tap. Recording began on a quiet Mac, then Zoom opened the
-    /// microphone: its `AudioDeviceStart` timed out every 14 s (`StartIOThread … Error: 0x3C`) and it never joined
-    /// until AutoNote let go of the tap (company Mac, 0.8.7, 2026-12-16). Chromium's tap has it off as well.
+    /// On, the start "should wait for the first tap that receives audio" (AudioHardware.h), and other processes' input
+    /// starts were seen to wait with it. In the diagnostics of a 0.8.7 recording begun on a quiet Mac the tap never
+    /// started, and Zoom, opening the microphone after it, timed out in `AudioDeviceStart` every 14 s
+    /// (`StartIOThread … Error: 0x3C`) and did not get into the meeting. Other recorders report the same and that
+    /// off cures it; Chromium's tap has it off too.
     public static func aggregateDescription(tapUUID: String, layout: AggregateLayout, outputUID: String?) -> [String: any Sendable] {
         var d: [String: any Sendable] = [
             kAudioAggregateDeviceNameKey: "AutoNote System Audio",
@@ -355,6 +364,7 @@ public actor ProcessTapSource: AudioSource {
         rebuildsInBudget = 0
         healthySince = nil
         nextStallRebuildAt = now
+        nextFormatRebuildAt = now
         zeroWait = policy.zeroTimeout
         nextZeroRebuildAt = now
         zeroRebuildsInStretch = 0
@@ -380,12 +390,13 @@ public actor ProcessTapSource: AudioSource {
     /// only keeps recording whether another process plays, so the manifest still counts the seconds that went missing.
     private func check() async {
         guard case .running = state, rebuildTask == nil else { return }
-        let hardware = self.hardware, exclude = excludeBundleIDs, knownRoute = lastRoute
+        let hardware = self.hardware, exclude = excludeBundleIDs, knownRoute = lastRoute, aggregate = layout == .tapOnly ? pipeline?.objects.aggregate : nil   // as in `bringUp`
         // Every hardware call stays off the actor, the route's description (read only when the route changed) too.
-        let answer: (playing: Bool?, route: String?, description: String?)? = await probeQueue.runAwaiting(timeout: policy.probeTimeout, {
+        let answer: (playing: Bool?, route: String?, description: String?, format: AudioStreamBasicDescription?)? = await probeQueue.runAwaiting(timeout: policy.probeTimeout, {
             let route = hardware.outputRouteToken()
             let changed = if let route, let knownRoute { route != knownRoute } else { false }
-            return (hardware.otherProcessIsPlayingAudio(excludingBundleIDs: exclude), route, changed ? hardware.routeDescription() : nil)
+            return (hardware.otherProcessIsPlayingAudio(excludingBundleIDs: exclude), route, changed ? hardware.routeDescription() : nil,
+                    aggregate.flatMap { hardware.inputStreamFormat($0) })
         }, abandoned: { _ in })
         // `stop()` may have run while this look waited on the probe queue.
         guard case .running = state, rebuildTask == nil else { return }
@@ -458,10 +469,18 @@ public actor ProcessTapSource: AudioSource {
                 let silent = now - max(lastNonZeroAt, othersPlayingSince ?? now)
                 if playing, !counts.isPaused, silent >= policy.notArrivingAfter { counts.reportNotArriving(seconds: Int(silent)) }
                 guard now >= nextZeroRebuildAt else { return }
-                rebuildTask = Task { await self.rebuild(reason: "tap is down after a rebuild for zeros", stall: false) }
+                rebuildTask = Task { await self.rebuild(reason: "tap is down after a rebuild", .zeros) }
                 return
             }
             await rebuildForStall(reason: "tap is not running", now: now)
+            return
+        }
+        // Samples in another format than the pipeline's would be recorded at the wrong speed. Not a fault of the tap.
+        if let format = pipeline?.format, let delivered = answer?.format, Self.isUsable(delivered),
+           delivered.mSampleRate != format.mSampleRate || delivered.mChannelsPerFrame != format.mChannelsPerFrame {
+            guard now >= nextFormatRebuildAt else { return }
+            let reason = "the tap's format changed from \(Self.describe(format)) to \(Self.describe(delivered))"
+            rebuildTask = Task { await self.rebuild(reason: reason, .format) }
             return
         }
         // A paused recording writes nothing, so nothing can be missing: like nobody playing, and the waits start
@@ -490,7 +509,7 @@ public actor ProcessTapSource: AudioSource {
         guard zeroRebuildsUsed < policy.maxZeroRebuilds, now >= nextZeroRebuildAt else { return }
         routeChangedAt = nil
         let reason = "only zero samples for \(Self.seconds(zeros)) s while another process plays audio\(early ? ", after the output device changed" : "")"
-        rebuildTask = Task { await self.rebuild(reason: reason, stall: false) }
+        rebuildTask = Task { await self.rebuild(reason: reason, .zeros) }
     }
 
     private func rebuildForStall(reason: String, now: Double) async {
@@ -499,12 +518,16 @@ public actor ProcessTapSource: AudioSource {
             await giveUp(reason: reason)
             return
         }
-        rebuildTask = Task { await self.rebuild(reason: reason, stall: true) }
+        rebuildTask = Task { await self.rebuild(reason: reason, .stall) }
     }
 
-    /// Tear down → bring up → new ring, converter and drain. `stall`: counted against the give-up budget.
-    private func rebuild(reason: String, stall: Bool) async {
+    /// Why a tap is rebuilt: what the rebuild is counted against. Only `.stall` can end in giving up.
+    private enum RebuildCause { case stall, zeros, format }
+
+    /// Tear down → bring up → new ring, converter and drain.
+    private func rebuild(reason: String, _ cause: RebuildCause) async {
         defer { rebuildTask = nil }
+        let stall = cause == .stall
         rebuilds += 1
         let attempt = rebuilds
         var backoff = 0.0
@@ -514,7 +537,7 @@ public actor ProcessTapSource: AudioSource {
             healthySince = nil
             // Exponential back-off for the next attempt if this one brings no callback.
             backoff = policy.retryDelay * Double(1 << min(consecutiveFailures - 1, 6))
-        } else {
+        } else if cause == .zeros {
             zeroRebuildsInStretch += 1
             zeroRebuildsUsed += 1
         }
@@ -553,20 +576,23 @@ public actor ProcessTapSource: AudioSource {
             lastRecords = 0
             lastCallbackAt = after
             pipelineSince = after
-            if stall {
+            switch cause {
+            case .stall:
                 nextStallRebuildAt = after + backoff
-            } else {
+            case .zeros:
                 zeroWait = min(zeroWait * 2, policy.zeroRetryMax)
                 nextZeroRebuildAt = after + zeroWait
+            case .format:
+                nextFormatRebuildAt = after + policy.formatRebuildInterval
             }
-            Self.logger.notice("system tap rebuild #\(attempt, privacy: .public) restarted the tap (\(Int(up.format.mSampleRate.rounded()), privacy: .public) Hz \(Int(up.format.mChannelsPerFrame), privacy: .public) ch)")
-            if !stall, zeroRebuildsUsed == policy.maxZeroRebuilds {
+            Self.logger.notice("system tap rebuild #\(attempt, privacy: .public) restarted the tap (\(Self.describe(up.format), privacy: .public))")
+            if cause == .zeros, zeroRebuildsUsed == policy.maxZeroRebuilds {
                 Self.logger.notice("system tap: \(self.zeroRebuildsUsed, privacy: .public) rebuild(s) for zeros used; if the zeros go on they are taken as silence, no more rebuilds until a non-zero sample arrives or the output device changes")
             }
         }
     }
 
-    /// `stall` false: the rebuild was for zeros, on a tap that was calling back. Its failure never counts towards
+    /// `stall` false: the rebuild was for zeros or a new format, on a tap that was calling back. Its failure never counts towards
     /// giving up (see `check()`); the tap is brought up again after the next zero wait.
     private func fail(_ attempt: Int, _ error: any Error, stall: Bool, backoff: Double, now: Double) {
         if stall {
@@ -621,9 +647,19 @@ public actor ProcessTapSource: AudioSource {
 
     private static func seconds(_ s: Double) -> String { String(format: "%.1f", s) }
 
+    /// Interleaved or planar Float32 linear PCM: what the IOProc and the converter take.
+    private static func isUsable(_ f: AudioStreamBasicDescription) -> Bool {
+        f.mFormatID == kAudioFormatLinearPCM && f.mFormatFlags & kAudioFormatFlagIsFloat != 0
+            && f.mBitsPerChannel == 32 && f.mChannelsPerFrame > 0 && f.mSampleRate > 0
+    }
+
+    private static func describe(_ f: AudioStreamBasicDescription) -> String {
+        "\(Int(f.mSampleRate.rounded())) Hz \(Int(f.mChannelsPerFrame)) ch"
+    }
+
     // MARK: - Hardware sequences (run on `controlQueue`)
 
-    /// createTap → tapFormat → (defaultOutputDeviceUID) → createAggregate → createIOProc → start.
+    /// createTap → tapFormat → (defaultOutputDeviceUID) → createAggregate → (inputStreamFormat) → createIOProc → start.
     /// On failure, destroys what was created (reverse order) and rethrows.
     private nonisolated static func bringUp(_ hw: any TapHardware, spec: TapSpec, layout: AggregateLayout,
                                             ioQueue: DispatchQueue, counters: IOCounters) throws -> BringUp {
@@ -631,20 +667,24 @@ public actor ProcessTapSource: AudioSource {
         var aggregate: AudioObjectID?
         var proc: AudioDeviceIOProcID?
         do {
-            let format = try hw.tapFormat(tap.id)
-            guard format.mFormatID == kAudioFormatLinearPCM, format.mFormatFlags & kAudioFormatFlagIsFloat != 0,
-                  format.mBitsPerChannel == 32, format.mChannelsPerFrame > 0, format.mSampleRate > 0 else {
-                throw AudioSourceError.unsupportedFormat
-            }
+            var format = try hw.tapFormat(tap.id)
+            guard isUsable(format) else { throw AudioSourceError.unsupportedFormat }
             let outputUID = layout == .withOutputClock ? try hw.defaultOutputDeviceUID() : nil
             let agg = try hw.createAggregate(aggregateDescription(tapUUID: tap.uuid, layout: layout, outputUID: outputUID))
             aggregate = agg
+            // `tapOnly`: the tap is the aggregate's one input stream. With an output device inside the stream may be its.
+            if layout == .tapOnly, let delivered = hw.inputStreamFormat(agg), isUsable(delivered) {
+                if delivered.mSampleRate != format.mSampleRate || delivered.mChannelsPerFrame != format.mChannelsPerFrame {
+                    logger.notice("the tap says \(describe(format), privacy: .public), its aggregate delivers \(describe(delivered), privacy: .public): reading the latter")
+                }
+                format = delivered
+            }
             let channels = Int(format.mChannelsPerFrame)
             let ring = AudioRingBuffer(channels: channels, capacityFrames: Int(format.mSampleRate * 10), recordCapacity: 4096)
             let p = try hw.createIOProc(agg, queue: ioQueue, block: makeIOBlock(ring: ring, counters: counters, channels: channels))
             proc = p
             try hw.start(agg, p)
-            logger.notice("system tap and aggregate created (\(Int(format.mSampleRate.rounded()), privacy: .public) Hz \(channels, privacy: .public) ch, layout: \(layout == .tapOnly ? "tapOnly" : "withOutputClock", privacy: .public), auto-start: off) \(hw.routeDescription(), privacy: .public)")
+            logger.notice("system tap and aggregate created (\(describe(format), privacy: .public), layout: \(layout == .tapOnly ? "tapOnly" : "withOutputClock", privacy: .public), auto-start: off) \(hw.routeDescription(), privacy: .public)")
             return BringUp(objects: Objects(tap: tap.id, aggregate: agg, proc: p), ring: ring, format: format)
         } catch {
             if let aggregate, let proc { logFailure { try hw.destroyIOProc(aggregate, proc) } }
