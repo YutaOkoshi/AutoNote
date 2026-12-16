@@ -90,6 +90,52 @@ extension ISO8601DateFormatter {
         #expect(!text.contains("A8-F5"))
     }
 
+    /// `log` with these lines of the system tap and of the stop put before its last line.
+    static func log(tap lines: [String]) -> String {
+        var all = log.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let last = all.lastIndex { $0.contains("-> idle on") }!
+        all.insert(contentsOf: lines, at: last)
+        return all.joined(separator: "\n")
+    }
+    static let created = "2026-12-14T18:54:58.000+09:00 N [ProcessTapSource] system tap and aggregate created (48000 Hz 2 ch, layout: tapOnly, auto-start: off) in=bluetooth/16000Hz/1ch/running"
+    static let createdBy087 = "2026-12-14T18:54:58.000+09:00 N [ProcessTapSource] system tap and aggregate created (48000 Hz 2 ch, layout: tapOnly) in=bluetooth/16000Hz/1ch/running"
+    static let firstCallback = "2026-12-14T18:54:58.250+09:00 N [ProcessTapSource] system tap: first callback within 0.3 s of its start"
+    static let timeout = AudioSummary.SystemScan(lines: [
+        sys("18:55:40.100", "E  coreaudiod[627:4b0] (CoreAudio) StartIOThread: got an error from starting the IO thread, Error: 0x3C"),
+    ])
+
+    @Test func saysHowTheSystemTapRan() {
+        let health = [
+            "2026-12-14T18:55:59.900+09:00 N [RecordingSession] 20261214-1854-f025: mic health: no callbacks 0 s, all zero 1 s, rebuilds 0, callbacks 3100, dropped frames 0",
+            "2026-12-14T18:55:59.901+09:00 N [RecordingSession] 20261214-1854-f025: system health: no callbacks 0 s, all zero 40 s, rebuilds 1, callbacks 5800, dropped frames 0, while another process played: all zero 2 s, no callbacks 0 s",
+        ]
+        let rebuild = "2026-12-14T18:55:35.000+09:00 N [ProcessTapSource] system tap rebuild #1 (only zero samples for 5.0 s while another process plays audio) in=bluetooth"
+        let text = AudioSummary.render(logText: Self.log(tap: [Self.created, Self.firstCallback, rebuild] + health), scan: AudioSummary.SystemScan())
+        #expect(text.contains("システム音声の tap: auto-start なし、18:54:58 から動いている、作り直し 1 回"))
+        #expect(text.contains("マイクの記録: no callbacks 0 s, all zero 1 s, rebuilds 0"))
+        #expect(text.contains("システム音声の記録: no callbacks 0 s, all zero 40 s, rebuilds 1"))
+    }
+
+    /// Failures while the tap had never started: the cause 0.8.8 removed. Read from a 0.8.7 log too.
+    @Test func theVerdictNamesATapThatNeverStarted() {
+        let text = AudioSummary.render(logText: Self.log(tap: [Self.createdBy087]), scan: Self.timeout)
+        #expect(text.contains("システム音声の tap: auto-start あり（0.8.7 まで）"))
+        #expect(text.contains("システム音声の tap が auto-start で"))
+        #expect(!text.contains("1 本のときにも失敗している"))
+        let warned = AudioSummary.render(logText: Self.log(tap: [
+            Self.created,
+            "2026-12-14T18:55:20.000+09:00 E [ProcessTapSource] WARN another process has been running input for 5.0 s while this tap has not called back for 22.0 s (it never started): that microphone's start may be waiting behind the tap",
+        ]), scan: Self.timeout)
+        #expect(warned.contains("auto-start なし、まだ一度も動いていない"))
+        #expect(warned.contains("ほかのアプリのマイクの開始を待たせた疑い 1 回（18:55:20）"))
+        #expect(warned.contains("システム音声の tap が動いていなかった"))
+    }
+
+    @Test func theVerdictRulesTheTapOutWhenItRan() {
+        let text = AudioSummary.render(logText: Self.log(tap: [Self.created, Self.firstCallback]), scan: Self.timeout)
+        #expect(text.contains("システム音声の tap は動いていた（auto-start ではない、別の原因）"))
+    }
+
     @Test func saysTwoIOProcsWhenTheHoldWasStillOn() {
         let scan = AudioSummary.SystemScan(lines: [
             Self.sys("18:54:59.000", "E  coreaudiod[627:4b0] (CoreAudio) StartIOThread: got an error from starting the IO thread, Error: 0x3C"),
