@@ -83,7 +83,7 @@ private final class IOCounters: Sendable {
 ///
 /// Recovery: a tap can keep calling back with nothing but zeros, or stop calling back, while other apps play audio
 /// (seen on a real Mac: a whole meeting of exact zeros, and the app said nothing). Zeros alone prove nothing, though:
-/// with nobody playing, a tap delivers zeros, or no callbacks at all before the first sound. So while running the
+/// with nobody playing, a tap delivers zeros (it runs from the start, see `aggregateDescription`). So while running the
 /// source asks a few times a second whether another process plays audio (`TapHardware.otherProcessIsPlayingAudio`)
 /// and rebuilds — tear down, bring up, new ring and drain — only then:
 /// - no callback for `stallTimeout`: rebuild with back-off, and after `maxConsecutiveFailures` in a row (or
@@ -212,13 +212,19 @@ public actor ProcessTapSource: AudioSource {
     var watchdogLooks: Int { looks }
     private var looks = 0
 
+    /// Auto-start is off, so `AudioDeviceStart` runs the tap at once and it delivers zeros until somebody plays.
+    ///
+    /// On, the start "should wait for the first tap that receives audio" (AudioHardware.h), and the audio server makes
+    /// other processes' input starts wait behind that tap. Recording began on a quiet Mac, then Zoom opened the
+    /// microphone: its `AudioDeviceStart` timed out every 14 s (`StartIOThread … Error: 0x3C`) and it never joined
+    /// until AutoNote let go of the tap (company Mac, 0.8.7, 2026-12-16). Chromium's tap has it off as well.
     public static func aggregateDescription(tapUUID: String, layout: AggregateLayout, outputUID: String?) -> [String: any Sendable] {
         var d: [String: any Sendable] = [
             kAudioAggregateDeviceNameKey: "AutoNote System Audio",
             kAudioAggregateDeviceUIDKey: aggregateUIDPrefix + UUID().uuidString,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: false,
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapUIDKey: tapUUID, kAudioSubTapDriftCompensationKey: true] as [String: any Sendable]],
         ]
         if layout == .withOutputClock, let outputUID {
@@ -638,7 +644,7 @@ public actor ProcessTapSource: AudioSource {
             let p = try hw.createIOProc(agg, queue: ioQueue, block: makeIOBlock(ring: ring, counters: counters, channels: channels))
             proc = p
             try hw.start(agg, p)
-            logger.notice("system tap and aggregate created (\(Int(format.mSampleRate.rounded()), privacy: .public) Hz \(channels, privacy: .public) ch, layout: \(layout == .tapOnly ? "tapOnly" : "withOutputClock", privacy: .public)) \(hw.routeDescription(), privacy: .public)")
+            logger.notice("system tap and aggregate created (\(Int(format.mSampleRate.rounded()), privacy: .public) Hz \(channels, privacy: .public) ch, layout: \(layout == .tapOnly ? "tapOnly" : "withOutputClock", privacy: .public), auto-start: off) \(hw.routeDescription(), privacy: .public)")
             return BringUp(objects: Objects(tap: tap.id, aggregate: agg, proc: p), ring: ring, format: format)
         } catch {
             if let aggregate, let proc { logFailure { try hw.destroyIOProc(aggregate, proc) } }

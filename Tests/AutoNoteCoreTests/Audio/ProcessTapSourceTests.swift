@@ -99,8 +99,22 @@ private final class ChunkCollector: Sendable {
     @Test func tapOnlyAggregateHasNoOutputDevice() {
         let d = ProcessTapSource.aggregateDescription(tapUUID: "T", layout: .tapOnly, outputUID: nil)
         #expect(d[kAudioAggregateDeviceSubDeviceListKey] == nil && d[kAudioAggregateDeviceMainSubDeviceKey] == nil)
-        #expect(d[kAudioAggregateDeviceTapAutoStartKey] as? Bool == true && d[kAudioAggregateDeviceIsPrivateKey] as? Bool == true)
+        #expect(d[kAudioAggregateDeviceIsPrivateKey] as? Bool == true)
         #expect((d[kAudioAggregateDeviceUIDKey] as? String)?.hasPrefix("com.yutaokoshi.autonote.tap.") == true)
+    }
+
+    /// With auto-start the tap waits for the first sound, and macOS makes other apps' microphone starts wait behind it
+    /// (Zoom could not join while AutoNote recorded on a quiet Mac). It must be off in every layout.
+    @Test func theAggregateNeverWaitsForTheFirstSound() async throws {
+        for layout in [AggregateLayout.tapOnly, .withOutputClock] {
+            let d = ProcessTapSource.aggregateDescription(tapUUID: "T", layout: layout, outputUID: "O")
+            #expect(d[kAudioAggregateDeviceTapAutoStartKey] as? Bool == false)
+        }
+        // And that is the dictionary a recording hands to Core Audio.
+        let hw = FakeTapHardware(); let src = ProcessTapSource(clock: .fake(), hardware: hw)
+        try await src.start { _ in }
+        #expect(hw.lastAggregateDescription?[kAudioAggregateDeviceTapAutoStartKey] as? Bool == false)
+        await src.stop()
     }
 
     @Test func failureMidwayTearsDownCreatedObjects() async {

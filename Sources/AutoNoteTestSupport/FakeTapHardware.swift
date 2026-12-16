@@ -7,6 +7,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     private let lock = NSLock()
     private var _calls: [String] = []
     private var _lastTapSpec: TapSpec?
+    private var _lastAggregateDescription: [String: any Sendable]?
     private var _failOn: String?
     private var _startDelay: Duration = .zero
     private var _format: AudioStreamBasicDescription
@@ -36,6 +37,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
 
     public var calls: [String] { lock.withLock { _calls } }
     public var lastTapSpec: TapSpec? { lock.withLock { _lastTapSpec } }
+    /// What the last `createAggregate` was asked to make.
+    public var lastAggregateDescription: [String: any Sendable]? { lock.withLock { _lastAggregateDescription } }
     /// Name of the call (as recorded in `calls`) that throws `AudioSourceError.coreAudio`.
     public var failOn: String? {
         get { lock.withLock { _failOn } }
@@ -102,6 +105,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     }
 
     public func createAggregate(_ description: [String: any Sendable]) throws -> AudioObjectID {
+        lock.withLock { _lastAggregateDescription = description }
         try record("createAggregate")
         return Self.aggregateID
     }

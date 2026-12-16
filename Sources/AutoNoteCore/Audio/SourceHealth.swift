@@ -19,8 +19,8 @@ public struct TrackHealth: Codable, Equatable, Hashable, Sendable {
     /// exactly zero. A tap that went deaf looks like this; so does an app that keeps its output open and plays digital
     /// silence. nil when the source does not watch other processes (the microphone, older recordings).
     public var suspectZeroSeconds: Int?
-    /// System track: whole seconds in which another process was playing audio while no callback arrived. (With nobody
-    /// playing, an idle tap delivers no callbacks at all, so `noCallbackSeconds` alone says nothing.) nil as above.
+    /// System track: whole seconds in which another process was playing audio while no callback arrived. (Up to 0.8.7
+    /// an idle tap delivered no callbacks at all, so there `noCallbackSeconds` alone says nothing.) nil as above.
     public var suspectNoCallbackSeconds: Int?
     /// Of `noCallbackSeconds`, those in which nothing was to be recorded: inside a pause of the recording, while the
     /// microphone was muted in AutoNote, or after the microphone was detached and did not come back before the stop.
@@ -127,27 +127,28 @@ public final class SourceHealth: Sendable {
     /// What a track delivered in one log window.
     public enum WindowState: String, Sendable {
         case normal
+        /// Only zeros, and another process was playing (or nobody looked, as for the microphone).
         case allZero = "all_zero"
         /// No callback, and another process was playing (or nobody looked): the tap may have gone deaf.
         case noCallbacks = "no_callbacks"
-        /// No callback, and every look in the window saw no other process playing. A tap-only aggregate gets no IO
-        /// cycle while nothing plays, so this is the expected idle state of the system track, not a fault.
+        /// No sound, and every look in the window saw no other process playing: the expected idle state of the system
+        /// track, not a fault. The tap delivers zeros then; the callback count in the log line says whether it runs.
         case nobodyPlaying = "nobody_playing"
     }
 
     /// Callbacks since the previous call, the state of that window, and the state before it when the two differ (a
     /// track starts out `normal`); resets the window. Kept here, not in the drain, so it carries across a rebuild's
-    /// new drain. A window without callbacks is `nobodyPlaying` when polls ran in it (`recordOutputPoll`) and none saw
-    /// another process playing; otherwise `noCallbacks`.
+    /// new drain. A window without sound is `nobodyPlaying` when polls ran in it (`recordOutputPoll`) and none saw
+    /// another process playing; otherwise `allZero` or `noCallbacks`.
     public func closeWindow() -> (callbacks: Int, state: WindowState, changedFrom: WindowState?) {
         state.withLock { s in
             defer { s.windowCallbacks = 0; s.windowNonZero = false; s.windowPolls = 0; s.windowOthersPlaying = false }
-            let now: WindowState = if s.windowCallbacks > 0 {
-                s.windowNonZero ? .normal : .allZero
+            let now: WindowState = if s.windowNonZero {
+                .normal
             } else if s.windowPolls > 0 && !s.windowOthersPlaying {
                 .nobodyPlaying
             } else {
-                .noCallbacks
+                s.windowCallbacks > 0 ? .allZero : .noCallbacks
             }
             let before = s.windowState
             s.windowState = now

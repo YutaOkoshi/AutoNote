@@ -269,6 +269,34 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         await src.stop()
     }
 
+    /// A meeting in a room without a meeting app: the tap delivers zeros for half an hour. That is not a broken tap:
+    /// no rebuild, nothing told, nothing counted as lost. A sound at the end is taken as it comes.
+    @Test func halfAnHourOfSilentBuffersIsHealthy() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false; hw.outputRoute = "speakers"
+        let level = Mutex<Float>(0)
+        let src = source(hw, host)
+        let failure = FailureMessage(); let told = Seconds()
+        src.health?.setFailureObserver { failure.set($0) }
+        src.health?.setNotArrivingObserver { told.add($0 ?? -1) }
+        try await src.start { _ in }
+        await settle(src)
+        let feeder = feedTap(hw, host: host) { level.withLock { $0 } }
+        defer { feeder.cancel() }
+        await settle(src, fed: true)
+        for _ in 0..<60 { host.advance(30); await settle(src, fed: true) }
+        #expect(src.health?.closeWindow().state == .nobodyPlaying)
+        hw.othersPlaying = true; level.withLock { $0 = 0.25 }
+        await settle(src, fed: true)
+        for _ in 0..<10 { host.advance(1); await settle(src, fed: true) }
+        #expect(creations(hw) == 1)
+        #expect(src.health?.restarts == 0)
+        #expect(failure.message == nil && told.all.isEmpty)
+        let health = SourceHealth.summary(track: .system, sources: [try #require(src.health)], endSeconds: host.seconds(fromHostTicks: host.hostTime()))
+        #expect(AudioLossRule.lostSeconds(health) == 0)
+        await src.stop()
+        #expect(creations(hw) == destructions(hw))
+    }
+
     @Test func anUnknownAnswerAboutOtherProcessesNeverRebuilds() async throws {
         let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = nil
         let src = source(hw, host)

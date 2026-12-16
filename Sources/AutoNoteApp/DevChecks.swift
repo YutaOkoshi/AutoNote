@@ -157,7 +157,7 @@ nonisolated enum DevChecks {
             kAudioAggregateDeviceUIDKey: "com.yutaokoshi.autonote.tap.\(UUID().uuidString)",
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceTapAutoStartKey: false,   // as in ProcessTapSource: never hold up another app's microphone
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true, kAudioSubTapUIDKey: tapUUID]],
         ]
         if layout == .withOutputClock {

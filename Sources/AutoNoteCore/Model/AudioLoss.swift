@@ -32,7 +32,7 @@ public enum AudioLossRule {
     ///   microphone was muted in AutoNote, and not after the microphone was detached for good. An open input always calls back, so none means the input was gone. All-zero seconds do
     ///   not count: a headset's mute button delivers exact zeros (they stay on record as `zero_seconds`).
     /// - system audio: seconds in which another process was playing audio and nothing but zeros (or no callback)
-    ///   arrived. With nobody playing, an idle tap delivers zeros or no callbacks at all, and that is not a loss.
+    ///   arrived. With nobody playing, a tap delivers zeros (up to 0.8.7 no callbacks at all), and that is not a loss.
     public static func lostSeconds(_ health: TrackHealth) -> Int {
         switch health.track {
         case .mic: max(0, health.noCallbackSeconds - (health.excludedNoCallbackSeconds ?? 0))
