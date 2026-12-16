@@ -317,6 +317,36 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         #expect(creations(hw) == destructions(hw))
     }
 
+    /// The shape of the Zoom hang: another app runs its microphone while this tap has not called back once. Said in the
+    /// log once per stretch; nothing is rebuilt for it. A tap that calls back is never asked about.
+    @Test func saysWhenAnotherAppsMicrophoneMayBeWaitingBehindATapThatHasNotStarted() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false; hw.othersRunningInput = false
+        let src = source(hw, host)
+        try await src.start { _ in }
+        await settle(src)
+        host.advance(6); await settle(src)
+        #expect(await src.inputWatchWarnings == 0)               // no callbacks, but nobody is waiting
+        hw.othersRunningInput = true
+        await settle(src)
+        host.advance(4); await settle(src)
+        #expect(await src.inputWatchWarnings == 0)               // 4 s: a start may take that long
+        host.advance(1.1); await settle(src)
+        #expect(await src.inputWatchWarnings == 1)
+        for _ in 0..<5 { host.advance(30); await settle(src) }
+        #expect(await src.inputWatchWarnings == 1)               // once per stretch
+        #expect(creations(hw) == 1)
+
+        let feeder = feedTap(hw, host: host) { 0 }               // the tap runs: whatever others do, it holds up nobody
+        await settle(src, fed: true)
+        let asked = hw.inputQuestions
+        for _ in 0..<5 { host.advance(1); await settle(src, fed: true) }
+        #expect(hw.inputQuestions == asked)
+        feeder.cancel(); await feeder.value
+        host.advance(5.1); await settle(src); host.advance(5.1); await settle(src)
+        #expect(await src.inputWatchWarnings == 2)               // and a later stretch is said again
+        await src.stop()
+    }
+
     /// A format that keeps flipping does not keep the audio server busy: rebuilds for it are spaced out.
     @Test func rebuildsForTheFormatAreSpacedOut() async throws {
         let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = false

@@ -13,6 +13,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     private var _format: AudioStreamBasicDescription
     private var _streamFormat: AudioStreamBasicDescription?
     private var _othersPlaying: Bool?
+    private var _othersRunningInput: Bool?
+    private var _inputQuestions = 0
     private var _outputRoute: String?
     private var _lastExcludedBundleIDs: [String]?
     private var block: AudioDeviceIOBlock?
@@ -77,6 +79,14 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     /// The bundle IDs the last `otherProcessIsPlayingAudio` call left out; nil until it is called.
     public var lastExcludedBundleIDs: [String]? { lock.withLock { _lastExcludedBundleIDs } }
 
+    /// What `otherProcessIsRunningInput` answers (not recorded in `calls`). Default nil: unknown.
+    public var othersRunningInput: Bool? {
+        get { lock.withLock { _othersRunningInput } }
+        set { lock.withLock { _othersRunningInput = newValue } }
+    }
+    /// How often `otherProcessIsRunningInput` was asked.
+    public var inputQuestions: Int { lock.withLock { _inputQuestions } }
+
     /// What `outputRouteToken` answers (not recorded in `calls`). Default nil: unknown.
     public var outputRoute: String? {
         get { lock.withLock { _outputRoute } }
@@ -89,6 +99,10 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
 
     public func otherProcessIsPlayingAudio(excludingBundleIDs: [String]) -> Bool? {
         lock.withLock { _lastExcludedBundleIDs = excludingBundleIDs; return _othersPlaying }
+    }
+
+    public func otherProcessIsRunningInput(excludingBundleIDs: [String]) -> Bool? {
+        lock.withLock { _inputQuestions += 1; return _othersRunningInput }
     }
 
     private func record(_ name: String, teardown: Bool = false) throws {

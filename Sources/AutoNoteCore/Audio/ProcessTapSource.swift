@@ -43,6 +43,9 @@ public struct SystemTapRecoveryPolicy: Sendable, Equatable {
     public var routeChangeWindow: Double
     /// Zeros for this long despite a rebuild: the owner is told once (`SourceHealth.setNotArrivingObserver`).
     public var notArrivingAfter: Double
+    /// The tap has not called back for this long, and for this long another process has been running a microphone: its
+    /// start may be waiting behind the tap (logged, nothing more).
+    public var inputWatchAfter: Double
     /// The least time between two rebuilds because the tap's delivered format changed.
     public var formatRebuildInterval: Double
     /// How long one look waits for the answer about other processes; no answer counts as "nobody plays".
@@ -52,14 +55,15 @@ public struct SystemTapRecoveryPolicy: Sendable, Equatable {
                 maxConsecutiveFailures: Int = 5, maxRebuilds: Int = 30, rebuildBudgetReset: Double = 60,
                 zeroTimeout: Double = 5, zeroRetryMax: Double = 60, maxZeroRebuilds: Int = 3,
                 zeroTimeoutAfterRouteChange: Double = 2,
-                routeChangeWindow: Double = 10, notArrivingAfter: Double = 60, formatRebuildInterval: Double = 2,
+                routeChangeWindow: Double = 10, notArrivingAfter: Double = 60, inputWatchAfter: Double = 5, formatRebuildInterval: Double = 2,
                 probeTimeout: Duration = .seconds(1)) {
         self.checkInterval = checkInterval; self.stallTimeout = stallTimeout; self.retryDelay = retryDelay
         self.maxConsecutiveFailures = maxConsecutiveFailures; self.maxRebuilds = maxRebuilds
         self.rebuildBudgetReset = rebuildBudgetReset; self.zeroTimeout = zeroTimeout; self.zeroRetryMax = zeroRetryMax
         self.maxZeroRebuilds = maxZeroRebuilds
         self.zeroTimeoutAfterRouteChange = zeroTimeoutAfterRouteChange; self.routeChangeWindow = routeChangeWindow
-        self.notArrivingAfter = notArrivingAfter; self.formatRebuildInterval = formatRebuildInterval; self.probeTimeout = probeTimeout
+        self.notArrivingAfter = notArrivingAfter; self.inputWatchAfter = inputWatchAfter
+        self.formatRebuildInterval = formatRebuildInterval; self.probeTimeout = probeTimeout
     }
 
     public static let standard = SystemTapRecoveryPolicy()
@@ -236,6 +240,13 @@ public actor ProcessTapSource: AudioSource {
     /// The default output device as last seen, and when it was seen to change (until a rebuild or a non-zero sample).
     private var lastRoute: String?
     private var routeChangedAt: Double?
+    /// Whether the current pipeline has called back yet (for the log).
+    private var calledBack = false
+    /// Since when another process has been running a microphone while the tap did not call back; `inputWatchSaid`: the
+    /// log has it already.
+    private var inputWaitingSince: Double?
+    private var inputWatchSaid = false
+    private(set) var inputWatchWarnings = 0
     /// The tap is down because a rebuild of a tap that was delivering (zeros, a new format) could not bring it up again.
     private var downAfterZeroRebuild = false
     private var gaveUp = false
@@ -419,6 +430,10 @@ public actor ProcessTapSource: AudioSource {
         zeroRebuildsUsed = 0
         lastRoute = nil
         routeChangedAt = nil
+        calledBack = false
+        inputWaitingSince = nil
+        inputWatchSaid = false
+        inputWatchWarnings = 0
         downAfterZeroRebuild = false
         gaveUp = false
     }
@@ -439,12 +454,14 @@ public actor ProcessTapSource: AudioSource {
     private func check() async {
         guard case .running = state, rebuildTask == nil else { return }
         let hardware = self.hardware, exclude = excludeBundleIDs, knownRoute = lastRoute, aggregate = layout == .tapOnly ? pipeline?.objects.aggregate : nil   // as in `bringUp`
+        let asksAboutInput = pipeline != nil && clock.now().seconds - max(lastCallbackAt, pipelineSince) >= policy.inputWatchAfter
         // Every hardware call stays off the actor, the route's description (read only when the route changed) too.
-        let answer: (playing: Bool?, route: String?, description: String?, format: AudioStreamBasicDescription?)? = await probeQueue.runAwaiting(timeout: policy.probeTimeout, {
+        let answer: (playing: Bool?, route: String?, description: String?, format: AudioStreamBasicDescription?, input: Bool?)? = await probeQueue.runAwaiting(timeout: policy.probeTimeout, {
             let route = hardware.outputRouteToken()
             let changed = if let route, let knownRoute { route != knownRoute } else { false }
             return (hardware.otherProcessIsPlayingAudio(excludingBundleIDs: exclude), route, changed ? hardware.routeDescription() : nil,
-                    aggregate.flatMap { hardware.inputStreamFormat($0) })
+                    aggregate.flatMap { hardware.inputStreamFormat($0) },
+                    asksAboutInput ? hardware.otherProcessIsRunningInput(excludingBundleIDs: exclude) : nil)
         }, abandoned: { _ in })
         // `stop()` may have run while this look waited on the probe queue.
         guard case .running = state, rebuildTask == nil else { return }
@@ -453,6 +470,7 @@ public actor ProcessTapSource: AudioSource {
         // Unknown (no answer in time, or the system does not tell) counts as "nobody plays": never a reason to rebuild.
         let playing = answer?.playing == true
         counts.recordOutputPoll(at: now, othersPlaying: playing)
+        watchOthersInput(running: answer?.input == true, now: now)
         if gaveUp {
             // The last tap stayed up. Sound on it means the track is being recorded after all: the failure is taken
             // back and the watch goes on with a fresh budget.
@@ -481,6 +499,10 @@ public actor ProcessTapSource: AudioSource {
         if records != lastRecords {
             lastRecords = records
             lastCallbackAt = now
+            if !calledBack {
+                calledBack = true
+                Self.logger.notice("system tap: first callback within \(Self.seconds(now - self.pipelineSince), privacy: .public) s of its start")
+            }
             if consecutiveFailures > 0 {
                 Self.logger.notice("system tap callbacks are back after rebuild")
             }
@@ -560,6 +582,18 @@ public actor ProcessTapSource: AudioSource {
         rebuildTask = Task { await self.rebuild(reason: reason, .zeros) }
     }
 
+    /// Diagnostics only. From outside nobody can see that another app's microphone start hangs; what can be seen is the
+    /// shape it had: that app counts as running input while this tap has not called back.
+    private func watchOthersInput(running: Bool, now: Double) {
+        guard running else { inputWaitingSince = nil; inputWatchSaid = false; return }
+        let since = inputWaitingSince ?? now
+        inputWaitingSince = since
+        guard !inputWatchSaid, now - since >= policy.inputWatchAfter else { return }
+        inputWatchSaid = true
+        inputWatchWarnings += 1
+        Self.logger.error("WARN another process has been running input for \(Self.seconds(now - since), privacy: .public) s while this tap has not called back for \(Self.seconds(now - max(self.lastCallbackAt, self.pipelineSince)), privacy: .public) s (\(self.calledBack ? "it had started" : "it never started", privacy: .public)): that microphone's start may be waiting behind the tap")
+    }
+
     private func rebuildForStall(reason: String, now: Double) async {
         guard now >= nextStallRebuildAt else { return }
         if consecutiveFailures >= policy.maxConsecutiveFailures || rebuildsInBudget >= policy.maxRebuilds {
@@ -622,6 +656,7 @@ public actor ProcessTapSource: AudioSource {
             pipeline = made
             downAfterZeroRebuild = false
             lastRecords = 0
+            calledBack = false
             lastCallbackAt = after
             pipelineSince = after
             switch cause {
