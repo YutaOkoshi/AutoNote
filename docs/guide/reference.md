@@ -14,7 +14,7 @@
 | `autonote bookmark [メモ]` | ブックマーク（録音中のみ） |
 | `autonote status [--json]` | 録音器の状態と待ち行列 |
 | `autonote diagnose` | 診断データを集めて、できた zip のパスを出す（0.8.5 以降。[会議アプリに入れない・止まるとき](#会議アプリzoom-などに入れない止まるとき) を参照） |
-| `autonote audio-summary` | 最後の録音のマイクの開き方と、そのあいだに macOS の中でほかのアプリの音声の開始が失敗・時間切れになったかを、40 行以内の文字で出す（0.8.7 以降。アプリに問い合わせず、手元のログを読む。zip を持ち出せないとき向け） |
+| `autonote audio-summary` | 最後の録音のマイクとシステム音声の開き方・記録と、そのあいだに macOS の中でほかのアプリの音声の開始が失敗・時間切れになったかを、40 行以内の文字で出す（0.8.7 以降。アプリに問い合わせず、手元のログを読む。zip を持ち出せないとき向け） |
 | `autonote list [--since YYYY-MM-DD] [--json]` | 会議一覧 |
 | `autonote latest [--open] [--json]` | 最新の議事録ファイルのパス |
 | `autonote import <file>` | 音声ファイルの取り込み |
@@ -148,7 +148,7 @@ AutoNote を動かしていると、Zoom などの会議アプリ（Teams・Webe
 
 **急いで会議に入らないといけないとき**は、1・2 を飛ばして先に抜けてよい。そのときも 3 の順番（会議アプリの起動し直しを先に試す）と、4・5 は同じ。会議アプリがどこで待っていたかは取れなくなるが、そこまでの AutoNote の記録と、終了・起動の順番は zip に入る。
 
-**zip を持ち出せないとき**（会社の PC など）は、ぐるぐるが回っている最中か、抜けた直後（録音を止める前でも後でもよい。次の録音を始める前）に、ターミナルで `autonote audio-summary`（`/Applications/AutoNote.app/Contents/MacOS/autonote audio-summary`）を打ち、出た 40 行以内の文字を書き写すか貼る。録音の開始と停止の時刻、マイクの経路（Bluetooth の通話用か）とエンジン、AutoNote がマイクに開いていた IOProc の数とその変化、マイクの作り直し、会議アプリの起動と音声の開始、遅い呼び出し、macOS のログの「音声の開始の失敗・時間切れ（`0x3C`）」の数と時刻、最後に「判定」の 1 行が出る。2 行目の録音の開始と停止の時刻が、固まったときと合っているかを確かめてから渡す（まとめは最後の録音だけを読む。違っていたら、固まった時刻を添えて zip を渡す）。デバイスの名前・Bluetooth のアドレス・会議の中身は入らない。macOS のログを読むのに最大 90 秒かかる。macOS のログが読めない設定の Mac では「読めなかった」と理由が出て、それ以外の行と判定（IOProc の本数と照らす案内）は出る。
+**zip を持ち出せないとき**（会社の PC など）は、ぐるぐるが回っている最中か、抜けた直後（録音を止める前でも後でもよい。次の録音を始める前）に、ターミナルで `autonote audio-summary`（`/Applications/AutoNote.app/Contents/MacOS/autonote audio-summary`）を打ち、出た 40 行以内の文字を書き写すか貼る。録音の開始と停止の時刻、マイクの経路（Bluetooth の通話用か）とエンジン、AutoNote がマイクに開いていた IOProc の数とその変化、マイクの作り直し、システム音声の受け口（tap）が動いていたか、マイクとシステム音声の記録の合計（届かなかった秒数・無音だった秒数・作り直しの回数。この 3 つは 0.8.8 以降）、会議アプリの起動と音声の開始、遅い呼び出し、macOS のログの「音声の開始の失敗・時間切れ（`0x3C`）」の数と時刻、最後に「判定」の 1 行が出る。2 行目の録音の開始と停止の時刻が、固まったときと合っているかを確かめてから渡す（まとめは最後の録音だけを読む。違っていたら、固まった時刻を添えて zip を渡す）。デバイスの名前・Bluetooth のアドレス・会議の中身は入らない。macOS のログを読むのに最大 90 秒かかる。macOS のログが読めない設定の Mac では「読めなかった」と理由が出て、それ以外の行と判定（IOProc の本数と照らす案内）は出る。
 
 zip にできなかったときは同じ名前のフォルダが選ばれるので、そのフォルダを右クリックして圧縮して渡す。
 
@@ -200,6 +200,8 @@ zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で
 | `meeting apps running: us.zoom.xos pid 900 since 2026-12-08T18:48:31+09:00 (12 min ago)` | AutoNote の起動時と録音の開始ごとに、動いている会議アプリと、その起動した時刻（0.8.6 以降）。録音の開始時は `recording starting` の行の末尾に付く。動いていなければ `none`。起動した時刻が分からないアプリには `since` が付かない。対象は Zoom（会議に入るときに起動する補助プロセス `us.zoom.caphost`・`us.zoom.aomhost` なども並ぶ）・Teams・Webex・Slack のアプリで（Teams と Webex の識別子は実物で確かめていない）、ブラウザは対象外（ブラウザの会議では、ブラウザを起動した時刻を `process-start-times.txt` で見る） |
 | `meeting app launched: us.zoom.xos pid 901`、`meeting app quit: …` | AutoNote が動いているあいだに、会議アプリが起動した・終了した（録音していなくても出る。0.8.6 以降）。行の時刻は AutoNote が気づいた時刻で、AutoNote 自身が止まっていると遅れるか、出ない。Zoom の補助プロセスの起動・終了は出ない（macOS が知らせてこない。録音中なら `process opened audio: us.zoom.caphost …` に出る） |
 | `AutoNote started (pid …); …`、`AutoNote asked to quit (quit, recorder recording)`、`AutoNote quitting (pid …)` | AutoNote の起動、終了を頼まれた時刻、終了（終了の行と pid は 0.8.6 以降。強制終了では出ない）。録音中に終了を頼むと確認のダイアログが出て、`asked to quit` はそれを出す前の時刻。「停止して終了」で `AutoNote quit confirmed`、キャンセルで `AutoNote quit cancelled`（そのまま動き続け、`quitting` は出ない）。確認のあと録音を止めて保存するので、`quitting` は `confirmed` から最大 10 秒ほどあと。音声を手放した時刻は、あいだの `recording stopped` の行。ログアウト・電源オフでは `asked to quit (log out or power off, …)`。自動アップデートでも同じ行が出て、そのときは次の `started` の行の版が上がっている |
+| `system tap and aggregate created … auto-start: off`、`system tap: first callback within 0.3 s of its start` | システム音声の受け口（tap）を作ったことと、最初のデータが届いたこと。`auto-start: off` は 0.8.8 以降（0.8.7 までは、何か鳴るまで始まらなかった） |
+| `WARN another process has been running input for 6.0 s while this tap has not called back for 8.0 s (it never started) …` | ほかのアプリがマイクを使い始めたのに、AutoNote の tap がまだ動いていない。そのアプリのマイクの開始が待たされている疑い（0.8.8 以降）。出たら開発者に伝える |
 | `diagnostics requested (AutoNote-diagnostics-…)` | 「診断データを集める…」が押された時刻 |
 | `machine: Mac16,1 (…), macOS …, AutoNote 0.8.5, Zoom 6.x` | 機種と版（アプリの起動時と、録音の開始ごと） |
 
