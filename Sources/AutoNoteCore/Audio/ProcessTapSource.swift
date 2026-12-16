@@ -83,6 +83,10 @@ private final class IOCounters: Sendable {
 /// Every hardware call runs on a dedicated serial queue so neither the actor's executor nor the main thread blocks.
 /// The waits are bounded: `start` waits at most `startTimeout` for the permission's answer and then at most
 /// `startTimeout` for the bring-up (`.timedOut(call: "AudioDeviceStart")`); `stop` gives up after `stopTimeout`.
+/// When a wait gives up, what was made so far is destroyed at once from `releaseQueue`, without the call that hangs: a
+/// tap left behind can hold up the microphone of every other app. (Destroying the aggregate alone takes its IO off the
+/// audio server within milliseconds, without `AudioDeviceStop`; measured on macOS 27.3. A process that dies, killed
+/// too, has its private tap removed by the system; measured as well.)
 ///
 /// Recovery: a tap can keep calling back with nothing but zeros, or stop calling back, while other apps play audio
 /// (seen on a real Mac: a whole meeting of exact zeros, and the app said nothing). Zeros alone prove nothing, though:
@@ -113,13 +117,53 @@ public actor ProcessTapSource: AudioSource {
     public nonisolated var health: SourceHealth? { counts }
     private nonisolated let counts = SourceHealth()
 
-    private struct Objects: @unchecked Sendable {   // AudioDeviceIOProcID is a C function pointer
-        var tap: AudioObjectID
-        var aggregate: AudioObjectID
-        var proc: AudioDeviceIOProcID
+    /// The Core Audio objects of one bring-up, from the moment each exists. Whoever destroys one takes it out first,
+    /// so each is destroyed once, whether by the teardown or by `release` from the side.
+    private final class Objects: Sendable {
+        private struct State: @unchecked Sendable {   // AudioDeviceIOProcID is a C function pointer
+            var tap: AudioObjectID?
+            var aggregate: AudioObjectID?
+            var proc: AudioDeviceIOProcID?
+            var givenUp = false
+        }
+        private let state = Mutex(State())
+
+        var aggregate: AudioObjectID? { state.withLock { $0.aggregate } }
+
+        func add(tap: AudioObjectID) { state.withLock { $0.tap = tap } }
+        func add(aggregate: AudioObjectID) { state.withLock { $0.aggregate = aggregate } }
+        func add(proc: AudioDeviceIOProcID) { state.withLock { $0.proc = proc } }
+
+        /// Throws once the waiting side gave up: a bring-up that is late makes nothing more.
+        func checkStillWanted() throws {
+            if state.withLock({ $0.givenUp }) { throw AudioSourceError.timedOut(call: "AudioDeviceStart") }
+        }
+
+        func giveUp() { state.withLock { $0.givenUp = true } }
+
+        /// stop (when `started`) → destroyIOProc, while the aggregate they belong to is still there.
+        func stopIO(_ hw: any TapHardware, started: Bool) {
+            let io = state.withLock { s -> State? in s.proc == nil || s.aggregate == nil ? nil : s }
+            guard let io, let aggregate = io.aggregate, let proc = io.proc else { return }
+            if started { logFailure { try hw.stop(aggregate, proc) } }
+            // The stop may have hung for long enough that the aggregate is gone, and the IOProc with it.
+            guard state.withLock({ s in defer { s.proc = nil }; return s.aggregate != nil }) else { return }
+            logFailure { try hw.destroyIOProc(aggregate, proc) }
+        }
+
+        /// destroyAggregate → destroyTap, each if still there; every step runs even if an earlier one fails.
+        /// False when there was nothing left.
+        @discardableResult
+        func destroyDevices(_ hw: any TapHardware) -> Bool {
+            let aggregate = state.withLock { s in defer { s.aggregate = nil }; return s.aggregate }
+            if let aggregate { logFailure { try hw.destroyAggregate(aggregate) } }
+            let tap = state.withLock { s in defer { s.tap = nil }; return s.tap }
+            if let tap { logFailure { try hw.destroyTap(tap) } }
+            return aggregate != nil || tap != nil
+        }
     }
 
-    private struct BringUp: @unchecked Sendable {
+    private struct BringUp: Sendable {
         var objects: Objects
         var ring: AudioRingBuffer
         var format: AudioStreamBasicDescription
@@ -151,6 +195,8 @@ public actor ProcessTapSource: AudioSource {
     private let policy: SystemTapRecoveryPolicy
     private let controlQueue = DispatchQueue(label: "com.yutaokoshi.autonote.tap.control", qos: .userInitiated)
     private let ioQueue = DispatchQueue(label: "com.yutaokoshi.autonote.tap.io", qos: .userInteractive)
+    /// Where a tap is let go of while a call that hangs holds `controlQueue`.
+    private let releaseQueue = DispatchQueue(label: "com.yutaokoshi.autonote.tap.release", qos: .userInitiated)
     /// The "does another process play audio" reads; apart from `controlQueue`, which a teardown can block for long.
     private let probeQueue = DispatchQueue(label: "com.yutaokoshi.autonote.tap.probe", qos: .utility)
 
@@ -219,6 +265,8 @@ public actor ProcessTapSource: AudioSource {
     var finishedRebuilds: Int? { rebuildTask == nil ? rebuilds : nil }
     var watchdogLooks: Int { looks }
     private var looks = 0
+    /// Test hook: true once everything queued on the control queue so far has run.
+    func controlQueueIsIdle() async -> Bool { await controlQueue.runAwaiting(timeout: .seconds(1)) {} }
 
     /// Auto-start is off, so `AudioDeviceStart` runs the tap at once and it delivers zeros until somebody plays.
     ///
@@ -262,8 +310,8 @@ public actor ProcessTapSource: AudioSource {
             throw AudioSourceError.systemAudioPermission(refused)
         }
 
-        // Bounded wait. A bring-up that finishes after the timeout is torn down on `controlQueue` at once; its
-        // objects are never used.
+        // Bounded wait. What a bring-up has made by the timeout is destroyed at once, what it makes later as it
+        // arrives; its objects are never used.
         guard let result = await bringUp(timeout: startTimeout) else {
             Self.logger.error("start timeout")
             state = .idle
@@ -552,7 +600,7 @@ public actor ProcessTapSource: AudioSource {
         }
         guard case .running = state, let onBuffer else { return }
 
-        // A bring-up that outlives the wait is torn down on the control queue by itself.
+        // A bring-up that outlives the wait is let go of by itself.
         let result = await bringUp(timeout: stopTimeout)
         // If `stop()` arrived meanwhile, it waits for this task and then retires `pipeline`; so a tap that came up
         // still gets its pipeline here, or nobody would tear it down.
@@ -633,16 +681,29 @@ public actor ProcessTapSource: AudioSource {
         return Pipeline(objects: up.objects, ring: up.ring, drain: drain, format: up.format)
     }
 
-    /// Runs the bring-up on `controlQueue`, waiting at most `timeout`; nil when the wait timed out (the late bring-up
-    /// is then torn down on the queue at once and its objects are never used).
+    /// Runs the bring-up on `controlQueue`, waiting at most `timeout`; nil when the wait timed out. What exists by then
+    /// is let go of right away (`release`), and what the late bring-up still makes is torn down on the queue.
     private func bringUp(timeout: Duration) async -> Result<BringUp, any Error>? {
         let hardware = self.hardware, layout = self.layout, ioQueue = self.ioQueue, counters = self.counters
         let spec = TapSpec(excludeBundleIDs: excludeBundleIDs)
-        return await controlQueue.runAwaiting(timeout: timeout, {
-            Result { try Self.bringUp(hardware, spec: spec, layout: layout, ioQueue: ioQueue, counters: counters) }
+        let objects = Objects()
+        let result = await controlQueue.runAwaiting(timeout: timeout, {
+            Result { try Self.bringUp(hardware, spec: spec, layout: layout, objects: objects, ioQueue: ioQueue, counters: counters) }
         }, abandoned: { late in
             if case .success(let up) = late { Self.tearDown(hardware, up.objects) }
         })
+        if result == nil { release(objects, after: "the tap's start did not come back") }
+        return result
+    }
+
+    /// Destroys the aggregate and the tap without waiting for the control queue, where a call hangs.
+    private func release(_ objects: Objects, after reason: String) {
+        objects.giveUp()
+        let hardware = self.hardware
+        Self.logger.error("\(reason, privacy: .public): letting go of the tap from the side")
+        releaseQueue.async {
+            if objects.destroyDevices(hardware) { Self.logger.notice("system tap and aggregate destroyed from the side") }
+        }
     }
 
     private static func seconds(_ s: Double) -> String { String(format: "%.1f", s) }
@@ -660,18 +721,19 @@ public actor ProcessTapSource: AudioSource {
     // MARK: - Hardware sequences (run on `controlQueue`)
 
     /// createTap → tapFormat → (defaultOutputDeviceUID) → createAggregate → (inputStreamFormat) → createIOProc → start.
-    /// On failure, destroys what was created (reverse order) and rethrows.
-    private nonisolated static func bringUp(_ hw: any TapHardware, spec: TapSpec, layout: AggregateLayout,
+    /// On failure, or when the waiting side gave up meanwhile, destroys what was created (reverse order) and rethrows.
+    private nonisolated static func bringUp(_ hw: any TapHardware, spec: TapSpec, layout: AggregateLayout, objects: Objects,
                                             ioQueue: DispatchQueue, counters: IOCounters) throws -> BringUp {
         let tap = try hw.createTap(spec)
-        var aggregate: AudioObjectID?
-        var proc: AudioDeviceIOProcID?
+        objects.add(tap: tap.id)
         do {
+            try objects.checkStillWanted()
             var format = try hw.tapFormat(tap.id)
             guard isUsable(format) else { throw AudioSourceError.unsupportedFormat }
             let outputUID = layout == .withOutputClock ? try hw.defaultOutputDeviceUID() : nil
             let agg = try hw.createAggregate(aggregateDescription(tapUUID: tap.uuid, layout: layout, outputUID: outputUID))
-            aggregate = agg
+            objects.add(aggregate: agg)
+            try objects.checkStillWanted()
             // `tapOnly`: the tap is the aggregate's one input stream. With an output device inside the stream may be its.
             if layout == .tapOnly, let delivered = hw.inputStreamFormat(agg), isUsable(delivered) {
                 if delivered.mSampleRate != format.mSampleRate || delivered.mChannelsPerFrame != format.mChannelsPerFrame {
@@ -682,24 +744,22 @@ public actor ProcessTapSource: AudioSource {
             let channels = Int(format.mChannelsPerFrame)
             let ring = AudioRingBuffer(channels: channels, capacityFrames: Int(format.mSampleRate * 10), recordCapacity: 4096)
             let p = try hw.createIOProc(agg, queue: ioQueue, block: makeIOBlock(ring: ring, counters: counters, channels: channels))
-            proc = p
+            objects.add(proc: p)
+            try objects.checkStillWanted()
             try hw.start(agg, p)
             logger.notice("system tap and aggregate created (\(describe(format), privacy: .public), layout: \(layout == .tapOnly ? "tapOnly" : "withOutputClock", privacy: .public), auto-start: off) \(hw.routeDescription(), privacy: .public)")
-            return BringUp(objects: Objects(tap: tap.id, aggregate: agg, proc: p), ring: ring, format: format)
+            return BringUp(objects: objects, ring: ring, format: format)
         } catch {
-            if let aggregate, let proc { logFailure { try hw.destroyIOProc(aggregate, proc) } }
-            if let aggregate { logFailure { try hw.destroyAggregate(aggregate) } }
-            logFailure { try hw.destroyTap(tap.id) }
+            objects.stopIO(hw, started: false)
+            objects.destroyDevices(hw)
             throw error
         }
     }
 
     /// stop → destroyIOProc → destroyAggregate → destroyTap; every step runs even if an earlier one fails.
     private nonisolated static func tearDown(_ hw: any TapHardware, _ o: Objects) {
-        logFailure { try hw.stop(o.aggregate, o.proc) }
-        logFailure { try hw.destroyIOProc(o.aggregate, o.proc) }
-        logFailure { try hw.destroyAggregate(o.aggregate) }
-        logFailure { try hw.destroyTap(o.tap) }
+        o.stopIO(hw, started: true)
+        guard o.destroyDevices(hw) else { return }
         logger.notice("system tap and aggregate destroyed \(hw.routeDescription(), privacy: .public)")
     }
 
@@ -707,11 +767,11 @@ public actor ProcessTapSource: AudioSource {
         do { try body() } catch { logger.error("teardown step failed: \(String(describing: error), privacy: .public)") }
     }
 
-    /// Runs the teardown on `controlQueue`; gives up waiting after `stopTimeout` (the teardown keeps going).
+    /// Runs the teardown on `controlQueue`; gives up waiting after `stopTimeout` and then destroys the tap from the side.
     private func teardown(_ objects: Objects) async {
         let hardware = self.hardware
         let finished = await controlQueue.runAwaiting(timeout: stopTimeout) { Self.tearDown(hardware, objects) }
-        if !finished { Self.logger.error("teardown timeout") }
+        if !finished { release(objects, after: "teardown timeout") }
     }
 
     // MARK: - Real-time and drain

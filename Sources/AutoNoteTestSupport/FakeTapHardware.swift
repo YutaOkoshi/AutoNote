@@ -21,6 +21,10 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     public let startHold = BlockingHold()
     /// Held: `stop` and each `destroy*` call do not return until released.
     public let teardownHold = BlockingHold()
+    /// Held: `stop` alone does not return until released.
+    public let stopHold = BlockingHold()
+    /// Held: `createTap` does not return until released (the tap it returns exists by then).
+    public let createTapHold = BlockingHold()
 
     public static let tapID: AudioObjectID = 101
     public static let aggregateID: AudioObjectID = 202
@@ -103,6 +107,7 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     public func createTap(_ spec: TapSpec) throws -> (id: AudioObjectID, uuid: String) {
         lock.withLock { _lastTapSpec = spec }
         try record("createTap")
+        createTapHold.wait()
         return (Self.tapID, Self.tapUUID)
     }
 
@@ -129,7 +134,10 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     }
 
     public func start(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws { try record("start") }
-    public func stop(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws { try record("stop", teardown: true) }
+    public func stop(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
+        try record("stop", teardown: true)
+        stopHold.wait()
+    }
     public func destroyIOProc(_ device: AudioObjectID, _ proc: AudioDeviceIOProcID) throws {
         try record("destroyIOProc", teardown: true)
         lock.withLock { block = nil }

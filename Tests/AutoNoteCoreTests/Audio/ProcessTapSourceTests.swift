@@ -232,8 +232,23 @@ private final class ChunkCollector: Sendable {
         try await src.start { _ in }
         await src.stop()
         #expect(!hw.teardownHold.expired)                           // stop gave up waiting; the teardown never returned
-        let calls = hw.calls
-        #expect(calls.contains("stop") && !calls.contains("destroyTap"))
+        #expect(hw.calls.contains("stop") && !hw.calls.contains("destroyIOProc"))
+    }
+
+    /// A call that does not come back must not keep the tap: another app's microphone may be waiting behind it. The
+    /// aggregate and the tap are destroyed from another queue, and the late call destroys nothing twice.
+    @Test func aStopThatHangsStillLetsGoOfTheTap() async throws {
+        let hw = FakeTapHardware(); hw.stopHold.hold()
+        defer { hw.stopHold.release() }
+        let src = ProcessTapSource(clock: .fake(), hardware: hw, stopTimeout: .milliseconds(200))
+        try await src.start { _ in }
+        await src.stop()
+        try await waitUntil { hw.calls.contains("destroyTap") }
+        #expect(!hw.stopHold.expired)                               // while `stop` was still held
+        #expect(hw.calls.suffix(3) == ["stop", "destroyAggregate", "destroyTap"])
+        hw.stopHold.release()
+        try await waitUntil { await src.controlQueueIsIdle() }
+        #expect(hw.calls.suffix(3) == ["stop", "destroyAggregate", "destroyTap"])
     }
 
     @Test func startTimesOutWhenHardwareStartBlocks() async {
@@ -255,12 +270,26 @@ private final class ChunkCollector: Sendable {
         await #expect(throws: AudioSourceError.timedOut(call: "AudioDeviceStart")) { try await src.start { _ in } }
         await src.stop()
         #expect(!hw.startHold.expired)                              // stop did not wait for the bring-up
-        #expect(!hw.calls.contains("stop"))                         // nothing to tear down yet
-        // The late bring-up finishes once the hardware lets go and is torn down on the control queue right away.
-        hw.startHold.release()
+        // The half-made tap is gone while the start is still held; the late bring-up has nothing left to undo.
         try await waitUntil { hw.calls.contains("destroyTap") }
-        #expect(hw.calls == ["createTap", "tapFormat", "createAggregate", "createIOProc", "start",
-                             "stop", "destroyIOProc", "destroyAggregate", "destroyTap"])
+        #expect(!hw.startHold.expired)
+        hw.startHold.release()
+        try await waitUntil { await src.controlQueueIsIdle() }
+        #expect(hw.calls == ["createTap", "tapFormat", "createAggregate", "createIOProc", "start", "destroyAggregate", "destroyTap"])
+    }
+
+    /// The call that hangs is the creation itself: what it makes after the start gave up is destroyed as it arrives,
+    /// and nothing more is created.
+    @Test func anObjectCreatedAfterTheStartGaveUpIsDestroyedAtOnce() async throws {
+        let hw = FakeTapHardware(); hw.createTapHold.hold()
+        defer { hw.createTapHold.release() }
+        let src = ProcessTapSource(clock: .fake(), hardware: hw, startTimeout: .milliseconds(200))
+        await #expect(throws: AudioSourceError.timedOut(call: "AudioDeviceStart")) { try await src.start { _ in } }
+        #expect(hw.calls == ["createTap"])
+        hw.createTapHold.release()
+        try await waitUntil { hw.calls.contains("destroyTap") }
+        try await waitUntil { await src.controlQueueIsIdle() }
+        #expect(hw.calls == ["createTap", "destroyTap"])
     }
 
     @Test @MainActor func stopFromMainActorDoesNotBlockMainThread() async throws {
@@ -270,8 +299,7 @@ private final class ChunkCollector: Sendable {
         try await src.start { _ in }
         await src.stop()
         #expect(!hw.teardownHold.expired)
-        let calls = hw.calls
-        #expect(calls.contains("stop") && !calls.contains("destroyTap"))
+        #expect(hw.calls.contains("stop") && !hw.calls.contains("destroyIOProc"))
     }
 
     @Test func statisticsCountCallbacksAndDrops() async throws {
