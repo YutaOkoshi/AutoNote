@@ -157,6 +157,25 @@ extension ISO8601DateFormatter {
         let text = verdict(hung)
         #expect(text.contains("システム音声の tap: 開始が戻らなかった（18:55:42）"))
         #expect(text.contains("システム音声の tap がまだ動いていなかった"))
+        // macOS gives up 14 s after the start began: the tap may be gone again by then, let go of after 10 s.
+        let gone = [
+            "2026-12-14T18:55:25.000+09:00 N [AudioTrace] call AudioHardwareCreateProcessTap [global stereo tap, excluding com.yutaokoshi.autonote, unmuted] -> status=0 in 3.2 ms",
+            "2026-12-14T18:55:35.000+09:00 E [ProcessTapSource] the tap's start did not come back: letting go of the tap from the side",
+            "2026-12-14T18:55:35.010+09:00 N [ProcessTapSource] system tap destroyed from the side, after its aggregate",
+        ]
+        #expect(verdict(gone).contains("システム音声の tap がまだ動いていなかった"))
+        // A tap that could not be made and was destroyed at once held up nobody.
+        let failed = [
+            "2026-12-14T18:55:30.000+09:00 N [AudioTrace] call AudioHardwareCreateProcessTap [global stereo tap, excluding com.yutaokoshi.autonote, unmuted] -> status=0 in 3.2 ms",
+            "2026-12-14T18:55:30.020+09:00 N [AudioTrace] call AudioHardwareDestroyProcessTap [tap #126] -> status=0 in 1.0 ms",
+        ]
+        #expect(!verdict(failed).contains("システム音声の tap がまだ動いていなかった"))
+        // One that ran and then stopped calling back, as the watch said; and once it called back again.
+        let stopped = "2026-12-14T18:55:35.000+09:00 E [ProcessTapSource] WARN another process has been running input for 5.0 s while this tap has not called back for 10.2 s (it had started): that microphone's start may be waiting behind the tap"
+        #expect(verdict([Self.created, Self.firstCallback, stopped]).contains("システム音声の tap がまだ動いていなかった"))
+        let earlier = stopped.replacingOccurrences(of: "18:55:35", with: "18:55:15")
+        let back = "2026-12-14T18:55:20.000+09:00 N [ProcessTapSource] system tap: calling back again"
+        #expect(verdict([Self.created, Self.firstCallback, earlier, back]).contains("システム音声の tap は動いていた"))
         // A wait noted at another time does not turn a failure under a running tap into the tap's.
         let warned = "2026-12-14T18:55:20.000+09:00 E [ProcessTapSource] WARN another process has been running input for 5.0 s while this tap has not called back for 22.0 s (it never started): that microphone's start may be waiting behind the tap"
         let ran = "2026-12-14T18:55:25.000+09:00 N [ProcessTapSource] system tap: first callback within 27.0 s of its start"
@@ -172,6 +191,13 @@ extension ISO8601DateFormatter {
             "2026-12-14T18:54:57.100+09:00 N [AudioRoute]     (no bundle id) pid 14 open, not running",
         ]
         #expect(AudioSummary.render(logText: Self.log(tap: state), scan: nil).contains("録音の開始時に音を出していたアプリ: com.example.browser\n"))
+        // Other lines get in between (they are written from several queues), and AutoNote itself does not count.
+        let mixed = [state[0].replacingOccurrences(of: "open: 3, running: 2", with: "open: 4, running: 3"),
+                     "2026-12-14T18:54:57.100+09:00 N [AudioTrace] call AudioDeviceStart [microphone #148] -> status=0 in 0.6 ms",
+                     "2026-12-14T18:54:57.100+09:00 N [AudioRoute]     com.yutaokoshi.autonote pid 1 running input+output on #83"] + state[1...]
+        #expect(AudioSummary.render(logText: Self.log(tap: mixed), scan: nil).contains("録音の開始時に音を出していたアプリ: com.example.browser\n"))
+        // A list that is not all there does not say "nobody".
+        #expect(AudioSummary.render(logText: Self.log(tap: [state[0], state[2]]), scan: nil).contains("録音の開始時に音を出していたアプリ: 不明（一覧が途中まで）"))
         let quiet = [state[0].replacingOccurrences(of: "running: 2", with: "running: 1")] + state[2...]
         #expect(AudioSummary.render(logText: Self.log(tap: quiet), scan: nil).contains("録音の開始時に音を出していたアプリ: なし\n"))
     }

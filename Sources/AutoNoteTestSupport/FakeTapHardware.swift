@@ -29,6 +29,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     public let stopHold = BlockingHold()
     /// Held: `destroyAggregate` alone does not return until released.
     public let destroyAggregateHold = BlockingHold()
+    /// Held: `inputStreamFormat` does not return until released.
+    public let streamFormatHold = BlockingHold()
     /// Held: `createTap` does not return until released (the tap it returns exists by then).
     public let createTapHold = BlockingHold()
 
@@ -103,7 +105,8 @@ public final class FakeTapHardware: TapHardware, @unchecked Sendable {
     }
 
     public func inputStreamFormat(_ aggregate: AudioObjectID) -> AudioStreamBasicDescription? {
-        lock.withLock { _streamFormatWaitsForStart && !_running ? nil : _streamFormat }
+        streamFormatHold.wait()
+        return lock.withLock { _streamFormatWaitsForStart && !_running ? nil : _streamFormat }
     }
 
     public func outputRouteToken() -> String? { outputRoute }

@@ -342,6 +342,7 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         for _ in 0..<5 { host.advance(1); await settle(src, fed: true) }
         #expect(hw.inputQuestions == asked)
         feeder.cancel(); await feeder.value
+        await settle(src)                                        // the last callbacks are seen before the clock moves
         host.advance(5.1); await settle(src); host.advance(5.1); await settle(src)
         #expect(await src.inputWatchWarnings == 2)               // and a later stretch is said again
         await src.stop()
@@ -367,6 +368,25 @@ private func looks(_ src: ProcessTapSource, _ more: Int, or done: () -> Bool) as
         #expect(await src.finishedRebuilds == 2)                 // and further apart each time
         host.advance(2)
         #expect(await rebuilt(src, 3))
+        await src.stop()
+    }
+
+    /// Asking the tap's own aggregate may hang where the question about other processes does not: the watch for zeros
+    /// goes on without the format.
+    @Test func aFormatThatCannotBeReadDoesNotStopTheWatchForZeros() async throws {
+        let host = FakeHostClock(); let hw = FakeTapHardware(); hw.othersPlaying = true
+        let src = source(hw, host) { $0.probeTimeout = .milliseconds(50); $0.stallTimeout = 1_000 }
+        try await src.start { _ in }
+        await settle(src)
+        hw.streamFormatHold.hold()
+        defer { hw.streamFormatHold.release() }
+        let feeder = feedTap(hw, host: host) { 0 }
+        await settle(src, fed: true)
+        host.advance(6); await settle(src, fed: true) { hw.calls.contains("destroyTap") }
+        #expect(await soon { hw.calls.contains("destroyTap") })  // the rebuild for zeros began
+        #expect(!hw.streamFormatHold.expired)
+        hw.streamFormatHold.release()
+        feeder.cancel(); await feeder.value
         await src.stop()
     }
 

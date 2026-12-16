@@ -262,6 +262,19 @@ private final class ChunkCollector: Sendable {
         #expect(hw.calls.suffix(2) == ["destroyAggregate", "destroyTap"])
     }
 
+    /// A bring-up that waited in line until its source gave up makes nothing at all.
+    @Test func aBringUpThatWaitedTooLongInLineCreatesNoTap() async throws {
+        let hw = FakeTapHardware(); hw.stopHold.hold()
+        defer { hw.stopHold.release() }
+        let src = ProcessTapSource(clock: .fake(), hardware: hw, stopTimeout: .milliseconds(200), startTimeout: .milliseconds(200))
+        try await src.start { _ in }
+        await src.stop()                                            // holds the control queue
+        await #expect(throws: AudioSourceError.timedOut(call: "AudioDeviceStart")) { try await src.start { _ in } }
+        hw.stopHold.release()
+        try await waitUntil { await src.controlQueueIsIdle() }
+        #expect(hw.calls.filter { $0 == "createTap" }.count == 1)
+    }
+
     @Test func startTimesOutWhenHardwareStartBlocks() async {
         let hw = FakeTapHardware(); hw.startHold.hold()
         defer { hw.startHold.release() }
