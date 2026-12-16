@@ -100,6 +100,7 @@ public enum AudioSummary {
         out.append("マイクの作り直し: \(rebuilds.count) 回" + (rebuilds.isEmpty ? "" : "（" + rebuilds.prefix(2).map { "\($0.clock) \(clip(reason(of: $0.message), 50))" }.joined(separator: ", ") + (rebuilds.count > 2 ? " …最後 \(rebuilds.last!.clock)" : "") + "）")
                    + (gaveUp.map { " / 諦めた \($0.clock)" } ?? ""))
 
+        if let playing = playingAtStart(entries) { out.append("録音の開始時に音を出していたアプリ: " + playing) }
         let tap = tapReport(entries)
         out.append("システム音声の tap: " + tap.line)
         // What each track got, as written at the stop.
@@ -124,7 +125,7 @@ public enum AudioSummary {
         out += headAndTail(slow, head: 1, tail: 2).map(line)
 
         out.append(contentsOf: systemLines(scan, timeline: holdTimeline(entries, stop: stop), engine: engine,
-                                           tap: tap.state, rebuilds: rebuilds, start: first, stop: stop))
+                                           tap: tap, rebuilds: rebuilds, start: first, stop: stop))
         return out.prefix(maxLines).joined(separator: "\n") + "\n"
     }
 
@@ -166,24 +167,66 @@ public enum AudioSummary {
         entries.filter { $0.category == "MicrophoneSource" && $0.message.contains(#/^mic rebuild #\d+ \(/#) }
     }
 
-    /// The system tap of the recording, as far as it can have held up other apps' microphones.
-    enum TapState: Equatable { case none, autoStart, neverRan, ran }
+    /// The system tap of the recording, as far as it can have held up other apps' microphones. `states`: from when on
+    /// it was there without having called back (`waiting`), running, or not there.
+    struct TapReport {
+        enum State { case waiting, running, absent }
+        var line = "作っていない"
+        var autoStart = false
+        var states: [(date: Date, state: State)] = []
 
-    static func tapReport(_ entries: [Entry]) -> (line: String, state: TapState) {
-        let tap = entries.filter { $0.category == "ProcessTapSource" }
-        guard let created = tap.first(where: { $0.message.hasPrefix("system tap and aggregate created") }) else {
-            return ("作っていない", .none)
+        func state(at date: Date) -> State { states.last { $0.date <= date }?.state ?? .absent }
+    }
+
+    static func tapReport(_ entries: [Entry]) -> TapReport {
+        var report = TapReport()
+        var created: Entry?, first: Entry?, hung: Entry?, warnings: [Entry] = [], rebuilds = 0
+        for e in entries {
+            if e.category == "AudioTrace", e.message.contains("AudioHardwareCreateProcessTap ["), e.message.contains("status=0") {
+                report.states.append((e.date, .waiting))     // written before the start, which may hang
+            }
+            guard e.category == "ProcessTapSource" else { continue }
+            if e.message.hasPrefix("system tap and aggregate created") {
+                created = created ?? e
+                report.states.append((e.date, .waiting))
+            } else if e.message.hasPrefix("system tap: first callback") {
+                first = first ?? e
+                report.states.append((e.date, .running))
+            } else if e.message.hasPrefix("system tap and aggregate destroyed") || e.message.hasPrefix("system tap destroyed from the side") {
+                report.states.append((e.date, .absent))
+            } else if e.message.hasPrefix("the tap's start did not come back") {
+                hung = hung ?? e
+            } else if e.message.hasPrefix("WARN another process has been running input") {
+                warnings.append(e)
+            } else if e.message.contains(#/^system tap rebuild #\d+ \(/#) {
+                rebuilds += 1
+            }
         }
-        let rebuilds = tap.filter { $0.message.contains(#/^system tap rebuild #\d+ \(/#) }.count
         let tail = "、作り直し \(rebuilds) 回"
-        guard created.message.contains("auto-start: off") else {
-            return ("auto-start あり（0.8.7 まで）。何か鳴るまで始まらず、その間はほかのアプリのマイクの開始を待たせうる" + tail, .autoStart)
+        let stuck = hung.map { "開始が戻らなかった（\($0.clock)）" }
+        guard let created else {
+            if let stuck { report.line = stuck + tail }
+            return report
         }
-        let first = tap.first { $0.message.hasPrefix("system tap: first callback") }
-        let warnings = tap.filter { $0.message.hasPrefix("WARN another process has been running input") }
-        return ("auto-start なし、" + (first.map { "\($0.clock) から動いている" } ?? "まだ一度も動いていない") + tail
-                + (warnings.first.map { "、ほかのアプリのマイクの開始を待たせた疑い \(warnings.count) 回（\($0.clock)）" } ?? ""),
-                first == nil || !warnings.isEmpty ? .neverRan : .ran)
+        guard created.message.contains("auto-start: off") else {
+            report.autoStart = true
+            report.line = "auto-start あり（0.8.7 まで）。何か鳴るまで始まらず、その間はほかのアプリのマイクの開始を待たせうる" + tail
+            return report
+        }
+        report.line = "auto-start なし、" + (first.map { "\($0.clock) から動いている" } ?? "まだ一度も動いていない") + tail
+            + (stuck.map { "、" + $0 } ?? "")
+            + (warnings.first.map { "、ほかのアプリのマイクの開始を待たせた疑い \(warnings.count) 回（\($0.clock)）" } ?? "")
+        return report
+    }
+
+    /// The apps that ran output when the recording started, from the list written then; nil: no list on file.
+    static func playingAtStart(_ entries: [Entry]) -> String? {
+        guard let i = entries.firstIndex(where: { $0.category == "AudioRoute" && $0.message.contains("processes with audio open: ") }) else { return nil }
+        let rows = entries[(i + 1)...].prefix { $0.category == "AudioRoute" && $0.message.hasPrefix(" ") && $0.message.contains(" pid ") }
+        let names = rows.filter { $0.message.contains(#/ running (input\+)?output/#) }.map { e in
+            e.message.trimmingCharacters(in: .whitespaces).components(separatedBy: " pid ").first ?? "?"
+        }
+        return names.isEmpty ? "なし" : clip(names.joined(separator: ", "), 140)
     }
 
     enum Engine: Equatable {
@@ -284,7 +327,7 @@ public enum AudioSummary {
         return now.contains("running input") && !now.contains(AppIdentity.bundleID + " ")
     }
 
-    static func systemLines(_ scan: SystemScan?, timeline: [Step], engine: Engine, tap: TapState, rebuilds: [Entry], start: Entry, stop: Entry?) -> [String] {
+    static func systemLines(_ scan: SystemScan?, timeline: [Step], engine: Engine, tap: TapReport, rebuilds: [Entry], start: Entry, stop: Entry?) -> [String] {
         let span = "録音（\(start.clock)〜\(stop?.clock ?? "録音中")）"
         guard let scan else { return ["macOS のログ: 読んでいない"] }
         let all = scan.lines.compactMap(SystemHit.init)
@@ -335,11 +378,13 @@ public enum AudioSummary {
         let clients = Set(during.map(\.process)).subtracting(["coreaudiod"]).sorted()
         let who = clients.isEmpty ? "どのアプリの開始かは macOS のログからは分からない（coreaudiod の行だけ）" : "開始できなかったアプリ: " + clients.joined(separator: ", ")
         let reading: String
-        if tap == .autoStart {
-            reading = "システム音声の tap が auto-start で、何も鳴っていない間は始まらない版の録音（0.8.8 で直した形）"
-        } else if tap == .neverRan {
-            reading = "システム音声の tap が動いていなかった（ほかのアプリのマイクの開始を待たせうる）"
-        } else if tap == .ran {
+        let tapStates = during.map { tap.state(at: $0.date) }
+        let behindTap = tapStates.filter { $0 == .waiting }.count
+        if tap.autoStart {
+            reading = "システム音声の tap が auto-start で、何も鳴っていない間は始まらない版の録音（0.8.8 でやめた作り）"
+        } else if behindTap > 0 {
+            reading = "システム音声の tap がまだ動いていなかった（\(during.count) 行のうち \(behindTap) 行。ほかのアプリのマイクの開始を待たせうる）"
+        } else if tapStates.contains(.running) {
             reading = "システム音声の tap は動いていた（auto-start ではない、別の原因）"
         } else if one > 0 {
             reading = "1 本のときにも失敗している（0.8.7 の対処では止まっていない）"

@@ -128,12 +128,52 @@ extension ISO8601DateFormatter {
         ]), scan: Self.timeout)
         #expect(warned.contains("auto-start なし、まだ一度も動いていない"))
         #expect(warned.contains("ほかのアプリのマイクの開始を待たせた疑い 1 回（18:55:20）"))
-        #expect(warned.contains("システム音声の tap が動いていなかった"))
+        #expect(warned.contains("システム音声の tap がまだ動いていなかった"))
     }
 
     @Test func theVerdictRulesTheTapOutWhenItRan() {
         let text = AudioSummary.render(logText: Self.log(tap: [Self.created, Self.firstCallback]), scan: Self.timeout)
         #expect(text.contains("システム音声の tap は動いていた（auto-start ではない、別の原因）"))
+    }
+
+    /// The verdict is about the time of the failure, not about the recording as a whole.
+    @Test func theVerdictGoesByTheTapAtTheTimeOfTheFailure() {
+        func verdict(_ tap: [String]) -> String { AudioSummary.render(logText: Self.log(tap: tap), scan: Self.timeout) }
+        // It started only after the failure (18:55:40).
+        let late = "2026-12-14T18:55:50.000+09:00 N [ProcessTapSource] system tap: first callback within 52.0 s of its start"
+        #expect(verdict([Self.created, late]).contains("システム音声の tap がまだ動いていなかった"))
+        // A rebuild made a new tap, which had not started.
+        let again = [
+            "2026-12-14T18:55:30.000+09:00 N [ProcessTapSource] system tap rebuild #1 (no callbacks for 2.0 s while another process plays audio) in=bluetooth",
+            "2026-12-14T18:55:30.010+09:00 N [ProcessTapSource] system tap and aggregate destroyed in=bluetooth",
+            "2026-12-14T18:55:30.030+09:00 N [ProcessTapSource] system tap and aggregate created (48000 Hz 2 ch, layout: tapOnly, auto-start: off) in=bluetooth",
+        ]
+        #expect(verdict([Self.created, Self.firstCallback] + again).contains("システム音声の tap がまだ動いていなかった"))
+        // The tap was there and its start never came back.
+        let hung = [
+            "2026-12-14T18:55:32.000+09:00 N [AudioTrace] call AudioHardwareCreateProcessTap [global stereo tap, excluding com.yutaokoshi.autonote, unmuted] -> status=0 in 3.2 ms",
+            "2026-12-14T18:55:42.000+09:00 E [ProcessTapSource] the tap's start did not come back: letting go of the tap from the side",
+        ]
+        let text = verdict(hung)
+        #expect(text.contains("システム音声の tap: 開始が戻らなかった（18:55:42）"))
+        #expect(text.contains("システム音声の tap がまだ動いていなかった"))
+        // A wait noted at another time does not turn a failure under a running tap into the tap's.
+        let warned = "2026-12-14T18:55:20.000+09:00 E [ProcessTapSource] WARN another process has been running input for 5.0 s while this tap has not called back for 22.0 s (it never started): that microphone's start may be waiting behind the tap"
+        let ran = "2026-12-14T18:55:25.000+09:00 N [ProcessTapSource] system tap: first callback within 27.0 s of its start"
+        #expect(verdict([Self.created, warned, ran]).contains("システム音声の tap は動いていた（auto-start ではない、別の原因）"))
+    }
+
+    /// Whether something was playing when the recording started decides what a pass is worth.
+    @Test func saysWhoWasPlayingAtTheStart() {
+        let state = [
+            "2026-12-14T18:54:57.100+09:00 N [AudioRoute]   processes with audio open: 3, running: 2",
+            "2026-12-14T18:54:57.100+09:00 N [AudioRoute]     com.example.browser pid 12 running output on #83",
+            "2026-12-14T18:54:57.100+09:00 N [AudioRoute]     com.example.recorder pid 13 running input",
+            "2026-12-14T18:54:57.100+09:00 N [AudioRoute]     (no bundle id) pid 14 open, not running",
+        ]
+        #expect(AudioSummary.render(logText: Self.log(tap: state), scan: nil).contains("録音の開始時に音を出していたアプリ: com.example.browser\n"))
+        let quiet = [state[0].replacingOccurrences(of: "running: 2", with: "running: 1")] + state[2...]
+        #expect(AudioSummary.render(logText: Self.log(tap: quiet), scan: nil).contains("録音の開始時に音を出していたアプリ: なし\n"))
     }
 
     @Test func saysTwoIOProcsWhenTheHoldWasStillOn() {
