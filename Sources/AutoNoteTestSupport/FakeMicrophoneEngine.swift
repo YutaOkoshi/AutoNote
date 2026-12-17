@@ -42,6 +42,8 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     }
     /// Held: `stop` does not return until released (an engine whose stop hangs).
     public let stopHold = BlockingHold()
+    /// Held: `start` does not return until released.
+    public let startHold = BlockingHold()
     /// The next this-many `start`s succeed, then the engine stops itself at once and posts a configuration change
     /// (what `AVAudioEngine` does on `iounit configuration changed > stopping the engine`).
     public var stopItselfOnStarts: Int {
@@ -89,6 +91,7 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     }
 
     public func start(writingTo ring: AudioRingBuffer) throws {
+        startHold.wait()
         let stopsItself = try lock.withLock { () throws -> Bool in
             if let error = _startError { throw error }
             _startCount += 1

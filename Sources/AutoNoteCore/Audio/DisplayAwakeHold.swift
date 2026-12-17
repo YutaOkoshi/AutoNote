@@ -51,8 +51,10 @@ public final class BuiltInMicrophoneDisplayHold: DisplayAwakeHolding, Sendable {
 
     public static let isBuiltInInput: @Sendable (AudioDeviceID?) -> Bool = { deviceID in
         guard let id = deviceID ?? AudioRoute.defaultDevice(kAudioHardwarePropertyDefaultInputDevice) else { return false }
+        let transport = CoreAudioHardware.transport(coreAudio: CoreAudioHardware.uint32Prop(id, kAudioDevicePropertyTransportType))
+        guard transport == .builtin else { return false }   // asks another microphone nothing more
         return isBuiltInMicrophone(
-            transport: CoreAudioHardware.transport(coreAudio: CoreAudioHardware.uint32Prop(id, kAudioDevicePropertyTransportType)),
+            transport: transport,
             uid: CoreAudioHardware.stringProp(id, kAudioDevicePropertyDeviceUID),
             dataSource: CoreAudioHardware.uint32Prop(id, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeInput))
     }

@@ -11,10 +11,11 @@ import AutoNoteTestSupport
     private let time = StepClock()
 
     private func source(_ engine: FakeMicrophoneEngine, _ display: FakeDisplayAwakeHold, deviceUID: String? = nil,
-                        stopTimeout: Duration = .seconds(5), inputHold: any MicrophoneInputHolding = NoMicrophoneInputHold()) -> MicrophoneSource {
+                        stopTimeout: Duration = .seconds(5), inputHold: any MicrophoneInputHolding = NoMicrophoneInputHold(),
+                        displayStartLimit: Duration = .seconds(600)) -> MicrophoneSource {
         MicrophoneSource(deviceUID: deviceUID, clock: .fake(), permission: FakeMicrophonePermission(.authorized), engine: engine,
                          lookup: FakeDeviceLookup(devices: ["MIC:input": 77]), stopTimeout: stopTimeout, policy: micRecoveryTestPolicy,
-                         inputHold: inputHold, displayHold: display, now: time.now)
+                         inputHold: inputHold, displayHold: display, displayStartLimit: displayStartLimit, now: time.now)
     }
 
     @Test func holdsFromBeforeTheEngineStartsUntilStop() async throws {
@@ -143,6 +144,22 @@ import AutoNoteTestSupport
         #expect(display.takenCount == 0)
     }
 
+    /// `RecordingSession` cannot stop a microphone whose start has not returned, so the source lets go by itself.
+    @Test func aStartThatHangsLetsGoByItselfAndHoldsAgainWhenItReturns() async throws {
+        let engine = FakeMicrophoneEngine(), display = FakeDisplayAwakeHold()
+        let src = source(engine, display, displayStartLimit: .milliseconds(50))
+        engine.startHold.hold()
+        let start = Task { try await src.start { _ in } }
+        #expect(await eventuallyTrue { display.droppedCount == 1 })
+        #expect(!display.isHeld)
+        #expect(engine.startHold.waiting == 1)   // it still hangs
+        engine.startHold.release()
+        try await start.value
+        #expect(display.isHeld)
+        await src.stop()
+        #expect(!display.isHeld)
+    }
+
     /// A source that starts again after a failure holds again.
     @Test func holdsAgainInASecondStart() async throws {
         let engine = FakeMicrophoneEngine(); engine.failPrepare(1, with: AudioSourceError.unsupportedFormat)
@@ -168,13 +185,16 @@ import AutoNoteTestSupport
     }
 
     @Test func aStopThatHangsInTheEngineStillReleasesTheHold() async throws {
+        let heldAtEngineStop = Mutex(false)
         let engine = FakeMicrophoneEngine(), display = FakeDisplayAwakeHold()
         let src = source(engine, display, stopTimeout: .milliseconds(50))
         try await src.start { _ in }
         engine.stopHold.hold()
+        engine.onStop = { [display] in if display.isHeld { heldAtEngineStop.withLock { $0 = true } } }
         await src.stop()
         #expect(await src.lastStopTimedOut)
         #expect(!display.isHeld)
+        #expect(!heldAtEngineStop.withLock { $0 })   // let go before the engine's stop, not after it
         engine.stopHold.release()
     }
 
