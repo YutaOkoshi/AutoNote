@@ -86,6 +86,12 @@
 
 **マイク（自分の声）**: マイクが完全な無音を返し続けるときも取り込みを作り直す。ただしヘッドセットのミュートと見分けられないので、作り直すのは無音が続く 1 区間につき 3 回（無音になって 5・15・35 秒後）までで、**通知も、議事録の注記も、欠損の表示もしない**。完全な無音が長く続いた録音（下の欠損と同じ基準の長さ以上）は、止めた後に会議一覧の行へ灰色で「マイクが約 20 分、完全な無音でした（ミュートしていたなら問題ありません）」とだけ出る。話していたのに自分の発言が議事録に無いときは、まず AutoNote でマイクをミュートしていなかったかを確かめる。ミュートした区間は、議事録ファイルの「文字起こし」に「── マイクをミュート 開始〜終了 ──」の行として入り、同じ manifest の `mic_mutes`（`start` / `end` は録音開始からの秒）にも残る（ミュートしたこと自体は、次の `zero_seconds` を増やさない。`zero_seconds` はマイクが完全な無音を返した秒数で、ミュートとは別に数える）。ミュートしていなかったなら、`~/Library/Application Support/AutoNote/recordings/<会議 ID>/manifest.json` の `audio_health` にあるマイクの `zero_seconds`（完全な無音だった秒数）で、無音だった長さを確かめられる。マイクを欠損として知らせるのは、入力そのものが止まったとき（`no_callback_seconds`）と、録音できなくなったときだけ。
 
+**内蔵マイクで録音しているあいだの画面**（0.8.9 以降）: Mac の内蔵マイクは、画面が消えているときに開くと無音しか届かないことがある（macOS 27.3 で確認）。そこで AutoNote は、内蔵マイクで録音しているあいだ、画面が自動で消えないようにする。一時停止中もマイクのミュート中も続き、録音を止めると元に戻る（AutoNote が強制終了しても残らない）。システム設定は書き換えない。ヘッドセットなど、ほかのマイクで録音しているあいだは何もしない。
+
+- そのあいだは、操作していなくても画面が点いたままで、スクリーンセーバや、画面が消えたときの自動ロックも始まらない。席を離れるときは、自分で画面をロックする（⌃⌘Q）。電池も多めに使う。
+- 止めるのは自動で消えることだけで、手で画面を消す・蓋を閉じることは止めない。消えている画面を点けることもしない。画面が消えていて自分の声が入らないときは、画面を点ける。
+- 働いているかどうかは、ターミナルの `pmset -g assertions` に `AutoNote is recording with the built-in microphone` の行があるかで分かる。
+
 | いつ | どこに | 何が出るか |
 |---|---|---|
 | 録音中、システム音声が作り直しても 1 分以上戻らない | 通知と、メインウィンドウ上部の帯 | 「システム音声が 1 分以上録音に入っていません（ほかのアプリは音を出しています）。相手が話しているのにこの通知が出たときは、録音を止めて始め直してください。相手が黙っている・ミュート中なら問題ありません」。音が戻ると消え、その後また 1 分以上続くともう一度出る。その録音でシステム音声がまだ一度も入っていないときは、録音許可が無い場合もあるので、文が「システム音声がこの録音でまだ一度も入っていません…システム音声の録音許可を確認し、録音を止めて始め直してください…」になり、通知に「システム設定を開く」が付く |
@@ -201,6 +207,7 @@ zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で
 | `meeting app launched: us.zoom.xos pid 901`、`meeting app quit: …` | AutoNote が動いているあいだに、会議アプリが起動した・終了した（録音していなくても出る。0.8.6 以降）。行の時刻は AutoNote が気づいた時刻で、AutoNote 自身が止まっていると遅れるか、出ない。Zoom の補助プロセスの起動・終了は出ない（macOS が知らせてこない。録音中なら `process opened audio: us.zoom.caphost …` に出る） |
 | `AutoNote started (pid …); …`、`AutoNote asked to quit (quit, recorder recording)`、`AutoNote quitting (pid …)` | AutoNote の起動、終了を頼まれた時刻、終了（終了の行と pid は 0.8.6 以降。強制終了では出ない）。録音中に終了を頼むと確認のダイアログが出て、`asked to quit` はそれを出す前の時刻。「停止して終了」で `AutoNote quit confirmed`、キャンセルで `AutoNote quit cancelled`（そのまま動き続け、`quitting` は出ない）。確認のあと録音を止めて保存するので、`quitting` は `confirmed` から最大 10 秒ほどあと。音声を手放した時刻は、あいだの `recording stopped` の行。ログアウト・電源オフでは `asked to quit (log out or power off, …)`。自動アップデートでも同じ行が出て、そのときは次の `started` の行の版が上がっている |
 | `system tap and aggregate created … auto-start: off`、`system tap: first callback within 0.3 s of its start` | システム音声の受け口（tap）を作ったことと、最初のデータが届いたこと。`auto-start: off` は 0.8.8 以降（0.8.7 までは、何か鳴るまで始まらなかった） |
+| `display awake hold: taken (the built-in microphone records)`、`display awake hold: released` | 内蔵マイクで録音しているので、画面が自動で消えないようにした・元に戻した（0.8.9 以降）。`not taken` は macOS に断られたとき。録音はそのまま続く |
 | `WARN another process has been running input for 5.0 s while this tap has not called back for 10.2 s (it never started) …` | ほかのアプリがマイクを使い始めたのに、AutoNote の tap がまだ動いていない。そのアプリのマイクの開始が待たされている疑い（0.8.8 以降）。出たら開発者に伝える |
 | `diagnostics requested (AutoNote-diagnostics-…)` | 「診断データを集める…」が押された時刻 |
 | `machine: Mac16,1 (…), macOS …, AutoNote 0.8.5, Zoom 6.x` | 機種と版（アプリの起動時と、録音の開始ごと） |
