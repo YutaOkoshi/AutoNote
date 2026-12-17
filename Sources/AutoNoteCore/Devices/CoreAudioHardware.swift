@@ -93,7 +93,7 @@ public final class CoreAudioHardware: AudioHardwareQuerying {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
 
-    private static func stringProp(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
+    static func stringProp(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> String? {
         var a = address(selector)
         guard AudioObjectHasProperty(id, &a) else { return nil }
         var ref: Unmanaged<CFString>?
@@ -102,8 +102,9 @@ public final class CoreAudioHardware: AudioHardwareQuerying {
         return ref.takeRetainedValue() as String
     }
 
-    static func uint32Prop(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector) -> UInt32? {
-        var a = address(selector)
+    static func uint32Prop(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                           _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> UInt32? {
+        var a = address(selector, scope)
         guard AudioObjectHasProperty(id, &a) else { return nil }
         var value: UInt32 = 0
         var size = UInt32(MemoryLayout<UInt32>.size)

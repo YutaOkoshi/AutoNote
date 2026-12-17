@@ -11,10 +11,10 @@ import AutoNoteTestSupport
     private let time = StepClock()
 
     private func source(_ engine: FakeMicrophoneEngine, _ display: FakeDisplayAwakeHold, deviceUID: String? = nil,
-                        stopTimeout: Duration = .seconds(5)) -> MicrophoneSource {
+                        stopTimeout: Duration = .seconds(5), inputHold: any MicrophoneInputHolding = NoMicrophoneInputHold()) -> MicrophoneSource {
         MicrophoneSource(deviceUID: deviceUID, clock: .fake(), permission: FakeMicrophonePermission(.authorized), engine: engine,
                          lookup: FakeDeviceLookup(devices: ["MIC:input": 77]), stopTimeout: stopTimeout, policy: micRecoveryTestPolicy,
-                         displayHold: display, now: time.now)
+                         inputHold: inputHold, displayHold: display, now: time.now)
     }
 
     @Test func holdsFromBeforeTheEngineStartsUntilStop() async throws {
@@ -67,12 +67,91 @@ import AutoNoteTestSupport
         #expect(!display.isHeld)
     }
 
-    @Test func aFailedStartReleasesTheHold() async {
-        let engine = FakeMicrophoneEngine(); engine.failPrepare(1, with: AudioSourceError.unsupportedFormat)
+    enum StartFailure: CaseIterable { case prepare, format, start }
+
+    @Test(arguments: StartFailure.allCases) func aFailedStartReleasesTheHold(_ failure: StartFailure) async {
+        let engine = FakeMicrophoneEngine()
+        switch failure {
+        case .prepare: engine.failPrepare(1, with: AudioSourceError.unsupportedFormat)
+        case .format: engine.format = InputFormat(sampleRate: 0, channels: 0)
+        case .start: engine.failStart(with: AudioSourceError.unsupportedFormat)
+        }
         let display = FakeDisplayAwakeHold()
         let src = source(engine, display)
         await #expect(throws: AudioSourceError.unsupportedFormat) { try await src.start { _ in } }
         #expect(display.takenCount == 1)
+        #expect(!display.isHeld)
+    }
+
+    /// The default input changes while the rebuild still waits for the Bluetooth input: what counts is the input at
+    /// the opening.
+    @Test func asksWhichInputItIsWhenTheEngineOpensIt() async throws {
+        let engine = FakeMicrophoneEngine(), display = FakeDisplayAwakeHold(builtIn: false)
+        let src = source(engine, display, inputHold: InputHoldWithHook { display.builtIn = true })
+        try await src.start { _ in }
+        #expect(!display.isHeld)
+        engine.needsRebuild = true
+        #expect(await reach(time, src) { engine.startCount == 2 })
+        #expect(display.isHeld)
+        await src.stop()
+    }
+
+    /// Core Audio hangs for longer than the timeout in the middle of a rebuild: the recording goes on, so the hold stays.
+    @Test func aRebuildThatTimesOutKeepsTheHold() async throws {
+        let engine = FakeMicrophoneEngine(), display = FakeDisplayAwakeHold()
+        let src = source(engine, display, stopTimeout: .milliseconds(50))
+        try await src.start { _ in }
+        display.followHold.hold()
+        engine.needsRebuild = true
+        #expect(await reach(time, src) { await src.rebuildCount == 1 })
+        #expect(await reach(time, src) { await !src.isRebuilding })
+        display.followHold.release()
+        #expect(await eventuallyTrue { display.devices.count >= 2 })   // the late answer
+        #expect(display.isHeld)
+        #expect(display.droppedCount == 0)
+        await src.stop()
+        #expect(!display.isHeld)
+    }
+
+    /// … and when the recording was stopped meanwhile, the late answer takes nothing.
+    @Test func anAnswerAfterTheStopTakesNothing() async throws {
+        let engine = FakeMicrophoneEngine(), display = FakeDisplayAwakeHold()
+        let src = source(engine, display, stopTimeout: .milliseconds(50))
+        try await src.start { _ in }
+        display.followHold.hold()
+        engine.needsRebuild = true
+        #expect(await reach(time, src) { display.followHold.waiting > 0 })   // the rebuild is at the opening
+        await src.stop()
+        #expect(!display.isHeld)
+        display.followHold.release()
+        #expect(await eventuallyTrue { display.devices.count == 2 })
+        #expect(!display.isHeld)
+        #expect(display.takenCount == 1)
+    }
+
+    /// The start hangs in Core Audio: a stop lets go without waiting for it.
+    @Test func aStopDuringAStartThatHangsReleasesTheHold() async throws {
+        let engine = FakeMicrophoneEngine(), display = FakeDisplayAwakeHold()
+        let src = source(engine, display)
+        display.followHold.hold()
+        let start = Task { try await src.start { _ in } }
+        #expect(await eventuallyTrue { display.followHold.waiting > 0 })
+        await src.stop()
+        display.followHold.release()
+        try await start.value
+        #expect(!display.isHeld)
+        #expect(display.takenCount == 0)
+    }
+
+    /// A source that starts again after a failure holds again.
+    @Test func holdsAgainInASecondStart() async throws {
+        let engine = FakeMicrophoneEngine(); engine.failPrepare(1, with: AudioSourceError.unsupportedFormat)
+        let display = FakeDisplayAwakeHold()
+        let src = source(engine, display)
+        await #expect(throws: AudioSourceError.unsupportedFormat) { try await src.start { _ in } }
+        try await src.start { _ in }
+        #expect(display.isHeld)
+        await src.stop()
         #expect(!display.isHeld)
     }
 
@@ -114,6 +193,15 @@ import AutoNoteTestSupport
     }
 }
 
+/// Does nothing but run `hook` in `isHolding`, which a rebuild asks after it looked up the device and before it opens it.
+private struct InputHoldWithHook: MicrophoneInputHolding {
+    let hook: @Sendable () -> Void
+    func hold(deviceID: AudioDeviceID?) -> Bool { false }
+    func isHolding(deviceID: AudioDeviceID?) -> Bool { hook(); return false }
+    func isSteady(for duration: Duration) -> Bool { true }
+    func release() {}
+}
+
 /// The real power assertion, as macOS lists it for this process. No microphone is opened.
 @Suite(.serialized) struct BuiltInMicrophoneDisplayHoldTests {
     /// This process's display assertions with AutoNote's name.
@@ -129,23 +217,47 @@ import AutoNoteTestSupport
 
     @Test func takesOneAssertionForTheBuiltInMicrophoneAndDropsIt() {
         let hold = BuiltInMicrophoneDisplayHold(isBuiltIn: { $0 == 1 })
+        hold.follow(deviceID: 1)   // no recording
         #expect(listed() == 0)
-        #expect(hold.hold(deviceID: 1))
-        #expect(hold.hold(deviceID: 1))
+        hold.begin()
+        #expect(listed() == 0)
+        hold.follow(deviceID: 1)
+        hold.follow(deviceID: 1)
         #expect(listed() == 1)
-        #expect(!hold.hold(deviceID: 2))   // another microphone
+        hold.follow(deviceID: 2)   // another microphone
         #expect(listed() == 0)
-        #expect(hold.hold(deviceID: 1))
-        hold.release()
-        hold.release()
+        hold.follow(deviceID: 1)
+        #expect(listed() == 1)
+        hold.end()
+        hold.end()
+        #expect(listed() == 0)
+        hold.follow(deviceID: 1)   // an answer that comes after the recording
         #expect(listed() == 0)
     }
 
     @Test func dropsTheAssertionWithTheObject() {
         var hold: BuiltInMicrophoneDisplayHold? = BuiltInMicrophoneDisplayHold(isBuiltIn: { _ in true })
-        #expect(hold?.hold(deviceID: nil) == true)
+        hold?.begin()
+        hold?.follow(deviceID: nil)
         #expect(listed() == 1)
         hold = nil
         #expect(listed() == 0)
+    }
+
+    /// Only the Mac's own microphone; values of real devices in docs/superpowers/research/2026-10-24-spike-results.md.
+    @Test(arguments: [
+        (DeviceTransport.builtin, "BuiltInMicrophoneDevice", UInt32(0x696D_6963), true),    // 'imic'
+        (.builtin, "BuiltInMicrophoneDevice", nil, true),
+        (.builtin, "BuiltInHeadphoneInputDevice", 0x656D_6963, false),                      // the headphone jack, 'emic'
+        (.builtin, "BuiltInHeadphoneInputDevice", nil, false),
+        (.builtin, "Other", 0x656D_6963, false),
+        (.builtin, "Other", 0x6C69_6E65, false),                                            // 'line'
+        (.bluetooth, "00-00-00-00-00-00:input", nil, false),
+        (.usb, "usb", nil, false),
+        (.aggregate, "aggregate", nil, false),
+        (.unknown, nil, nil, false),
+    ] as [(DeviceTransport, String?, UInt32?, Bool)])
+    func tellsTheBuiltInMicrophoneFromTheHeadphoneJack(_ transport: DeviceTransport, _ uid: String?, _ source: UInt32?, _ expected: Bool) {
+        #expect(BuiltInMicrophoneDisplayHold.isBuiltInMicrophone(transport: transport, uid: uid, dataSource: source) == expected)
     }
 }

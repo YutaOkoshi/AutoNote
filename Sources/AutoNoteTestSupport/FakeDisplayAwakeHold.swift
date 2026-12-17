@@ -2,10 +2,11 @@ import CoreAudio
 import Synchronization
 import AutoNoteCore
 
-/// Records `hold` / `release`; `builtIn` says whether the input is the built-in microphone.
+/// Records what is held; `builtIn` says whether the input is the built-in microphone.
 public final class FakeDisplayAwakeHold: DisplayAwakeHolding, Sendable {
     private struct State {
         var builtIn: Bool
+        var recording = false
         var held = false
         var taken = 0
         var dropped = 0
@@ -13,6 +14,8 @@ public final class FakeDisplayAwakeHold: DisplayAwakeHolding, Sendable {
     }
 
     private let state: Mutex<State>
+    /// Held: `follow` blocks its caller (the source's control queue), like a hung Core Audio call.
+    public let followHold = BlockingHold()
 
     public init(builtIn: Bool = true) { state = Mutex(State(builtIn: builtIn)) }
 
@@ -24,23 +27,29 @@ public final class FakeDisplayAwakeHold: DisplayAwakeHolding, Sendable {
     /// How often the hold went from off to on, and from on to off.
     public var takenCount: Int { state.withLock { $0.taken } }
     public var droppedCount: Int { state.withLock { $0.dropped } }
-    /// The argument of every `hold`.
+    /// The argument of every `follow` that returned.
     public var devices: [AudioDeviceID?] { state.withLock { $0.devices } }
 
-    public func hold(deviceID: AudioDeviceID?) -> Bool {
+    public func begin() { state.withLock { $0.recording = true } }
+
+    public func follow(deviceID: AudioDeviceID?) {
+        followHold.wait()
         state.withLock { s in
             s.devices.append(deviceID)
-            if s.builtIn, !s.held { s.taken += 1 }
-            if !s.builtIn, s.held { s.dropped += 1 }
-            s.held = s.builtIn
-            return s.held
+            Self.set(&s, s.recording && s.builtIn)
         }
     }
 
-    public func release() {
+    public func end() {
         state.withLock { s in
-            if s.held { s.dropped += 1 }
-            s.held = false
+            s.recording = false
+            Self.set(&s, false)
         }
+    }
+
+    private static func set(_ s: inout State, _ held: Bool) {
+        if held, !s.held { s.taken += 1 }
+        if !held, s.held { s.dropped += 1 }
+        s.held = held
     }
 }

@@ -17,6 +17,7 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     private var _notificationDelay = 0.003
     private var _prepareError: (any Error)?
     private var _prepareErrorsLeft = 0
+    private var _startError: (any Error)?
     private var _needsRebuild = false
     private var _notificationsPosted = 0
     private var handler: (@Sendable () -> Void)?
@@ -70,6 +71,9 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
         lock.withLock { _prepareErrorsLeft = count; _prepareError = error }
     }
 
+    /// Every `start` throws `error`.
+    public func failStart(with error: any Error) { lock.withLock { _startError = error } }
+
     public func prepare(deviceID: AudioDeviceID?, voiceProcessing: Bool) throws -> InputFormat {
         try lock.withLock {
             _prepared = (deviceID, voiceProcessing)
@@ -85,7 +89,8 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     }
 
     public func start(writingTo ring: AudioRingBuffer) throws {
-        let stopsItself = lock.withLock { () -> Bool in
+        let stopsItself = try lock.withLock { () throws -> Bool in
+            if let error = _startError { throw error }
             _startCount += 1
             if _stopItselfOnStarts > 0 {
                 _stopItselfOnStarts -= 1
