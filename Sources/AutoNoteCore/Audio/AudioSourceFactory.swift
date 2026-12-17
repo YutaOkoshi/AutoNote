@@ -33,7 +33,8 @@ public struct LiveAudioSourceFactory: AudioSourceFactory {
 
     public func makeMicrophoneSource(deviceUID: String?, clock: MeetingClock) -> any AudioSource {
         MicrophoneSource(deviceUID: deviceUID, clock: clock, voiceProcessing: voiceProcessing,
-                         engine: RoutingMicrophoneEngine(), inputHold: CoreAudioBluetoothInputHold())
+                         engine: RoutingMicrophoneEngine(), inputHold: CoreAudioBluetoothInputHold(),
+                         displayHold: BuiltInMicrophoneDisplayHold())
     }
 
     public func inputDevice(uid: String?) -> DeviceRef? {

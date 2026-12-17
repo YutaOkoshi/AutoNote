@@ -17,6 +17,7 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     private var _notificationDelay = 0.003
     private var _prepareError: (any Error)?
     private var _prepareErrorsLeft = 0
+    private var _startError: (any Error)?
     private var _needsRebuild = false
     private var _notificationsPosted = 0
     private var handler: (@Sendable () -> Void)?
@@ -41,6 +42,8 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     }
     /// Held: `stop` does not return until released (an engine whose stop hangs).
     public let stopHold = BlockingHold()
+    /// Held: `start` does not return until released.
+    public let startHold = BlockingHold()
     /// The next this-many `start`s succeed, then the engine stops itself at once and posts a configuration change
     /// (what `AVAudioEngine` does on `iounit configuration changed > stopping the engine`).
     public var stopItselfOnStarts: Int {
@@ -70,6 +73,9 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
         lock.withLock { _prepareErrorsLeft = count; _prepareError = error }
     }
 
+    /// Every `start` throws `error`.
+    public func failStart(with error: any Error) { lock.withLock { _startError = error } }
+
     public func prepare(deviceID: AudioDeviceID?, voiceProcessing: Bool) throws -> InputFormat {
         try lock.withLock {
             _prepared = (deviceID, voiceProcessing)
@@ -85,7 +91,9 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     }
 
     public func start(writingTo ring: AudioRingBuffer) throws {
-        let stopsItself = lock.withLock { () -> Bool in
+        startHold.wait()
+        let stopsItself = try lock.withLock { () throws -> Bool in
+            if let error = _startError { throw error }
             _startCount += 1
             if _stopItselfOnStarts > 0 {
                 _stopItselfOnStarts -= 1

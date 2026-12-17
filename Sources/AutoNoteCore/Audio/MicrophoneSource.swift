@@ -102,6 +102,13 @@ public actor MicrophoneSource: AudioSource {
     private let stopTimeout: Duration
     private let policy: MicrophoneRecoveryPolicy
     private let inputHold: any MicrophoneInputHolding
+    /// Held while the built-in microphone is the input, also through rebuilds: let go between an engine's stop and the
+    /// next start, an idle display would go to sleep in that moment and the microphone would reopen without sound.
+    nonisolated let displayHold: any DisplayAwakeHolding
+    /// A start that has not returned after this long lets go of the display: nobody can stop it, so it could hang (and
+    /// keep the display on) until AutoNote quits. The hold is taken again if it does return.
+    private let displayStartLimit: Duration
+    private var displayLetGoWhileStarting = false
     /// The clock of every wait of the recovery (settle, stall, back-off, budget, zeros). Tests move it instead of
     /// sleeping; how often the watchdog looks (`checkInterval`) stays wall time, as in `ProcessTapSource`.
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -154,10 +161,13 @@ public actor MicrophoneSource: AudioSource {
                 stopTimeout: Duration = .seconds(5),
                 policy: MicrophoneRecoveryPolicy = .standard,
                 inputHold: any MicrophoneInputHolding = NoMicrophoneInputHold(),
+                displayHold: any DisplayAwakeHolding = NoDisplayAwakeHold(),
+                displayStartLimit: Duration = .seconds(10),
                 now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }) {
         self.deviceUID = deviceUID; self.clock = clock; self.voiceProcessing = voiceProcessing
         self.permission = permission; self.engine = engine; self.lookup = lookup; self.stopTimeout = stopTimeout
-        self.policy = policy; self.inputHold = inputHold; self.now = now
+        self.policy = policy; self.inputHold = inputHold; self.displayHold = displayHold
+        self.displayStartLimit = displayStartLimit; self.now = now
         let start = now()
         lastCallbackAt = start; nextRebuildAllowedAt = start; lastNonZeroAt = start; nextZeroRebuildAt = start
     }
@@ -167,6 +177,7 @@ public actor MicrophoneSource: AudioSource {
         if case .running = state {
             watchdog?.cancel()
             pipeline?.drain.cancel()
+            displayHold.end()
             let engine = self.engine, hold = self.inputHold
             controlQueue.async { engine.stop(); engine.setConfigurationChangeHandler(nil); hold.release() }
         }
@@ -187,7 +198,14 @@ public actor MicrophoneSource: AudioSource {
         state = .starting
         stopRequestedWhileStarting = false
 
-        let engine = self.engine, voiceProcessing = self.voiceProcessing, hold = self.inputHold
+        let engine = self.engine, voiceProcessing = self.voiceProcessing, hold = self.inputHold, display = self.displayHold
+        display.begin()
+        displayLetGoWhileStarting = false
+        let displayLimit = Task { [weak self, displayStartLimit] in
+            do { try await Task.sleep(for: displayStartLimit) } catch { return }
+            await self?.letGoOfDisplayWhileStarting()
+        }
+        defer { displayLimit.cancel() }
         // Held before the engine opens the input, so rebuilds find the headset already on HFP.
         holdingInput = await controlQueue.runAwaiting(timeout: stopTimeout, { hold.hold(deviceID: deviceID) },
                                                       abandoned: { held in if held { hold.release() } }) ?? false
@@ -199,18 +217,21 @@ public actor MicrophoneSource: AudioSource {
         do {
             format = try await onControlQueue {
                 engine.setConfigurationChangeHandler(handler)
+                display.follow(deviceID: deviceID)
                 return try engine.prepare(deviceID: deviceID, voiceProcessing: voiceProcessing)
             }
         } catch {
             state = .idle
             await controlQueue.runAwaiting(timeout: stopTimeout) { engine.setConfigurationChangeHandler(nil) }
             await releaseHold()
+            displayHold.end()
             throw error
         }
         guard let ring = Self.makeRing(format), let drain = makeDrain(ring: ring, format: format, onBuffer: onBuffer) else {
             state = .idle
             await controlQueue.runAwaiting(timeout: stopTimeout) { engine.stop(); engine.setConfigurationChangeHandler(nil) }
             await releaseHold()
+            displayHold.end()
             throw AudioSourceError.unsupportedFormat
         }
         do {
@@ -221,6 +242,7 @@ public actor MicrophoneSource: AudioSource {
             drain.cancel()
             await drain.value
             await releaseHold()
+            displayHold.end()
             throw error
         }
         pipeline = Pipeline(ring: ring, drain: drain, format: format)
@@ -229,6 +251,10 @@ public actor MicrophoneSource: AudioSource {
         state = .running
         Self.logger.notice("mic engine started (\(Self.describe(format), privacy: .public); input hold: \(self.holdingInput ? "on, so 2 users of the input from AutoNote" : "off", privacy: .public)) \(engine.routeDescription(), privacy: .public)")
         watchdog = makeWatchdog()
+        if displayLetGoWhileStarting, !stopRequestedWhileStarting {
+            display.begin()
+            await controlQueue.runAwaiting(timeout: stopTimeout) { display.follow(deviceID: deviceID) }
+        }
         if stopRequestedWhileStarting { await stop() }
     }
 
@@ -237,9 +263,13 @@ public actor MicrophoneSource: AudioSource {
     public func stop() async {
         switch state {
         case .idle: return
-        case .starting: stopRequestedWhileStarting = true; return
+        case .starting:
+            stopRequestedWhileStarting = true
+            displayHold.end()   // the start may hang in Core Audio
+            return
         case .running:
             state = .idle
+            displayHold.end()   // first: the rebuild and the engine's stop below may hang
             watchdog?.cancel(); watchdog = nil
             if let rebuildTask { await rebuildTask.value }   // a rebuild sees `.idle` after its next await and stops
             rebuildTask = nil
@@ -460,9 +490,11 @@ public actor MicrophoneSource: AudioSource {
             await waitForSteadyInput(attempt)
             guard case .running = state else { return }
         }
-        let voiceProcessing = self.voiceProcessing
+        let voiceProcessing = self.voiceProcessing, display = self.displayHold
         let result: Result<(InputFormat, AudioRingBuffer), any Error>? = await controlQueue.runAwaiting(timeout: timeout, {
-            Result {
+            // With the opening, after every wait above: the default input may have become another microphone meanwhile.
+            display.follow(deviceID: deviceID)
+            return Result {
                 let format = try engine.prepare(deviceID: deviceID, voiceProcessing: voiceProcessing)
                 guard let ring = Self.makeRing(format) else {
                     engine.stop()
@@ -517,6 +549,7 @@ public actor MicrophoneSource: AudioSource {
         guard case .running = state, !gaveUp else { return }
         gaveUp = true
         watchdog?.cancel(); watchdog = nil
+        displayHold.end()
         let engine = self.engine
         await controlQueue.runAwaiting(timeout: stopTimeout) { engine.stop() }
         if let old = pipeline {
@@ -559,6 +592,13 @@ public actor MicrophoneSource: AudioSource {
         holdParked = true
         await releaseHold()
         Self.logger.notice("mic input hold parked after \(Self.seconds(now - since), privacy: .public) s of input: the engine keeps the bluetooth input open (1 IOProc on the input)")
+    }
+
+    private func letGoOfDisplayWhileStarting() {
+        guard case .starting = state else { return }
+        displayLetGoWhileStarting = true
+        displayHold.end()
+        Self.logger.error("display awake hold: not kept, the microphone's start has not returned")
     }
 
     private func releaseHold() async {
