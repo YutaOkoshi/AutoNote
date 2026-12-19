@@ -298,12 +298,13 @@ private final class FakeScreen: Sendable {
         #expect(screen.wakes == 2)
         screen.asleep = true
         hold.end()
-        hold.follow(deviceID: 1)   // an answer that comes after the recording
-        #expect(screen.wakes == 2)
         hold.begin()
         hold.follow(deviceID: 1)   // the next recording
         #expect(screen.wakes == 3)
+        screen.asleep = true
         hold.end()
+        hold.follow(deviceID: 1)   // an answer that comes after the recording
+        #expect(screen.wakes == 3)
     }
 
     @Test func leavesADisplayThatIsOnAlone() {

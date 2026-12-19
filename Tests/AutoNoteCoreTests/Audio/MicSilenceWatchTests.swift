@@ -139,6 +139,30 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(words(await eventsUntilStopped(events)) == ["silent 120", "muted", "unmuted", "silent 120"])
     }
 
+    /// The mute took the notice back: a silence that goes on after a short mute is told again.
+    @Test func aShortMuteDoesNotSilenceTheNoticeForGood() async throws {
+        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let events = await h.session.events()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 1)); await h.session.waitUntilIdle()
+        h.clock.advance(10); await h.session.tick()
+        await silent(h, from: 10, seconds: 120)
+        try await h.session.setMicrophoneMuted(true)
+        try await h.session.setMicrophoneMuted(false)                           // no tick in between
+        await silent(h, from: 130, seconds: 120)
+        _ = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)) == ["silent 120", "muted", "unmuted", "silent 120"])
+    }
+
+    /// A microphone that could not be opened has its own notice: nothing more is said about its silence.
+    @Test func aMicrophoneThatFailedAtTheStartIsNotCalledSilent() async throws {
+        let h = try await SessionHarness.make(mic: FakeAudioSource(track: .mic, startError: FakeError(message: "boom")))
+        let events = await h.session.events()
+        _ = try await h.session.start(.init(language: .ja))
+        for _ in 0..<30 { h.clock.advance(10); await h.session.tick() }
+        _ = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)) == ["failed"])
+    }
+
     @Test func pausedTimeDoesNotCount() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
