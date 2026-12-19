@@ -196,6 +196,34 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(words(await eventsUntilStopped(events)) == ["silent 120", "detached", "attached", "silent 120"])
     }
 
+    /// Paused to fix the headset: the notice goes when the sound is back, before the resume.
+    @Test func soundDuringAPauseTakesTheNoticeBack() async throws {
+        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let events = await h.session.events()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
+        h.clock.advance(10); await h.session.tick()
+        await silent(h, from: 10, seconds: 120)
+        try await h.session.pause()
+        await h.mic.emit(AudioFixtures.tone(start: 130, seconds: 1, value: 2000)); await h.session.waitUntilIdle()
+        #expect(await !h.session.micSilence.told)
+        h.clock.advance(1)
+        let m = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)) == ["silent 120", "again"])
+        #expect(try !h.samples(m, .mic).contains(2000))                         // heard, not recorded
+    }
+
+    /// An automatic recording usually ends with the headset away; the next one has its microphone.
+    @Test func aRecordingThatEndedWithoutItsHeadsetDoesNotSilenceTheNext() async throws {
+        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        try await h.session.detachMicrophone()
+        _ = try await h.session.stop()
+        _ = try await h.session.start(.init(language: .ja))
+        let events = await h.session.events()
+        await silent(h, from: 0, seconds: 120)
+        _ = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)) == ["15 s", "neverHeard 120"])
+    }
+
     /// The session is used again and again: a recording that ended silent does not keep the next one from being told.
     @Test func theNextRecordingStartsAfresh() async throws {
         let h = try await SessionHarness.make()
