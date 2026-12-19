@@ -129,6 +129,30 @@ import AutoNoteCore
         #expect(NoticeRelay.withdrawals(for: .diskSpaceLow(availableBytes: 1)).isEmpty)
     }
 
+    /// One's own voice is missing: read at a glance in a meeting, so short: what is wrong, what to do, when to
+    /// ignore it. It stands in for the warning of the first 15 s, and goes when the voice is back, when the
+    /// microphone is muted in AutoNote and when the headset goes away (which has its own notice).
+    @Test func relayAMissingVoice() {
+        let silent = RecordingEvent.audioNotArriving(.mic, seconds: 120, heardBefore: true)
+        let never = RecordingEvent.audioNotArriving(.mic, seconds: 120, heardBefore: false)
+        #expect(NoticeRelay.notices(for: silent) == [.recordingLoss(.mic, reason: .notArriving)])
+        #expect(NoticeRelay.notices(for: never) == [.recordingLoss(.mic, reason: .nothingArrived)])
+        #expect(NoticeRelay.withdrawals(for: silent) == ["silence.mic"] && NoticeRelay.withdrawals(for: never) == ["silence.mic"])
+        let notArriving = ["recording.loss.mic.notArriving", "recording.loss.mic.nothingArrived"]
+        for event in [RecordingEvent.audioArrivingAgain(.mic), .microphoneMuted(.zero), .microphoneDetached(.zero)] {
+            #expect(NoticeRelay.withdrawals(for: event) == notArriving)
+        }
+        let heard = NoticeContent.make(.recordingLoss(.mic, reason: .notArriving))
+        #expect(heard.body == "マイクの音が 2 分以上まったく入っていません。声を出してもメニューバーの ⚠ が消えなければ、接続を確かめて録音を始め直してください。ヘッドセットのボタンでミュート中なら問題ありません")
+        #expect(heard.buttons.isEmpty && NoticeContent.needsAttention(category: heard.category))
+        let nothing = NoticeContent.make(.recordingLoss(.mic, reason: .nothingArrived))
+        #expect(nothing.body == "マイクの音がまだ一度も入っていません。声を出してもメニューバーの ⚠ が消えなければ、接続と許可を確かめて録音を始め直してください。ヘッドセットのボタンでミュート中なら問題ありません")
+        #expect(nothing.buttons.map(\.title) == ["システム設定を開く"] && nothing.userInfo["track"] == "mic")
+        // The number in the words is the number of the rule.
+        #expect(MicSilenceWatch.noticeSeconds == 120)
+        #expect(RecordingLossCopy.menuLine(.mic, .notArriving) == "⚠ 自分の声が録音に入っていません")
+    }
+
     // A track that failed, or audio that keeps not arriving, is told while the recording still runs.
     @Test func relayLostAudio() {
         #expect(NoticeRelay.notices(for: .sourceFailed(.system, message: "gave up")) == [.recordingLoss(.system, reason: .sourceFailed)])

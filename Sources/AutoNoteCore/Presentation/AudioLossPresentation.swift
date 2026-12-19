@@ -46,7 +46,7 @@ public enum AudioLossPresentation {
 
     /// 「マイクが約 20 分、完全な無音でした（ミュートしていたなら問題ありません）」 for the meeting list row, when the
     /// microphone delivered nothing but zeros for as long as would count as a loss (`AudioLossRule.threshold`).
-    /// Not a loss: a muted headset looks the same. So it is said in the row only, never in the note or a notification.
+    /// Not a loss: a muted headset looks the same. So it is said in the row, never in the note; while recording, `RecordingLossCopy` says it.
     public static func micSilentLabel(health: [TrackHealth]?, losses: [TrackLoss]?, recordedSeconds: Double?) -> String? {
         guard let recordedSeconds, let mic = health?.first(where: { $0.track == .mic }),
               mic.zeroSeconds >= AudioLossRule.threshold(recordedSeconds: recordedSeconds),

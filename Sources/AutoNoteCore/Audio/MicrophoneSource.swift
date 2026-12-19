@@ -37,8 +37,9 @@ public struct MicrophoneRecoveryPolicy: Sendable, Equatable {
     /// …up to this, and goes back to `zeroTimeout` once a non-zero sample arrives.
     public var zeroRetryMax: Duration
     /// Rebuilds for one stretch of zeros (waits of 5, 10 and 20 s: 5, 15 and 35 s into it); after that the input is
-    /// taken to be muted and is left alone until a non-zero sample arrives. Nobody is told and it is not counted as
-    /// lost audio: a muted headset does this every day. The seconds stay on record as `audio_health.zero_seconds`.
+    /// taken to be muted and is left alone until a non-zero sample arrives. It is not counted as lost audio (a muted
+    /// headset does this every day); the recording tells the user after two minutes (`MicSilenceWatch`). The seconds
+    /// stay on record as `audio_health.zero_seconds`.
     public var maxZeroRebuilds: Int
 
     public init(checkInterval: Duration = .milliseconds(250), settleDelay: Duration = .milliseconds(300),

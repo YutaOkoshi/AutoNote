@@ -24,6 +24,7 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     private var ring: AudioRingBuffer?
     private var _keepsInputOpenWhenRunning = false
     private var _onStop: (@Sendable () -> Void)?
+    private var _onStart: (@Sendable () -> Void)?
 
     public init() {}
 
@@ -91,6 +92,7 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     }
 
     public func start(writingTo ring: AudioRingBuffer) throws {
+        lock.withLock { _onStart }?()
         startHold.wait()
         let stopsItself = try lock.withLock { () throws -> Bool in
             if let error = _startError { throw error }
@@ -122,6 +124,12 @@ public final class FakeMicrophoneEngine: MicrophoneEngine, @unchecked Sendable {
     public var onStop: (@Sendable () -> Void)? {
         get { lock.withLock { _onStop } }
         set { lock.withLock { _onStop = newValue } }
+    }
+
+    /// The same for every `start`.
+    public var onStart: (@Sendable () -> Void)? {
+        get { lock.withLock { _onStart } }
+        set { lock.withLock { _onStart = newValue } }
     }
 
     public func stop() {

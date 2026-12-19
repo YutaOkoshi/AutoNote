@@ -14,6 +14,10 @@ public enum PrivacyPane {
 
 /// The wording of `UserNotice.recordingLoss`. "Not arriving" may be a false alarm (an app that keeps its output open
 /// in silence looks the same), so it says how to tell and what to do. A failure may also be the disk (a writer).
+/// The microphone's is read at a glance in a meeting: what is wrong, how to find out (a word is enough: the notice goes
+/// with the first sound; the mark in the menu bar, as a banner goes by itself), what to do, and the one case in which to
+/// ignore it. Not "when you are speaking": someone who only listens would take that for their own case and lose what
+/// they say later.
 public enum RecordingLossCopy {
     /// The short line for the menu bar's menu while the notice is up.
     public static func menuLine(_ track: Track, _ reason: RecordingLossReason) -> String {
@@ -21,7 +25,7 @@ public enum RecordingLossCopy {
         switch reason {
         case .sourceFailed: return "⚠ \(name)を録音できていません"
         case .permissionDenied, .permissionUnanswered: return "⚠ \(name)の録音が許可されていません"
-        case .notArriving, .nothingArrived: return "⚠ \(name)が録音に入っていません"
+        case .notArriving, .nothingArrived: return "⚠ \(track == .mic ? "自分の声" : name)が録音に入っていません"
         }
     }
 
@@ -33,7 +37,7 @@ public enum RecordingLossCopy {
             case .system:
                 return "\(name)が 1 分以上録音に入っていません（ほかのアプリは音を出しています）。相手が話しているのにこの通知が出たときは、録音を止めて始め直してください。相手が黙っている・ミュート中なら問題ありません"
             case .mic:
-                return "\(name)が 1 分以上録音に入っていません。話しているのにこの通知が出たときは、録音を止めて始め直してください。ミュート中なら問題ありません"
+                return "マイクの音が \(Int(MicSilenceWatch.noticeSeconds) / 60) 分以上まったく入っていません。声を出してもメニューバーの ⚠ が消えなければ、接続を確かめて録音を始め直してください。ヘッドセットのボタンでミュート中なら問題ありません"
             }
         case .nothingArrived:
             // Nothing was heard on the track since the recording began: the permission may be what is missing.
@@ -41,7 +45,7 @@ public enum RecordingLossCopy {
             case .system:
                 return "\(name)がこの録音でまだ一度も入っていません（ほかのアプリは音を出しています）。相手が話しているのにこの通知が出たときは、システム音声の録音許可を確認し、録音を止めて始め直してください。相手が黙っている・ミュート中なら問題ありません"
             case .mic:
-                return "\(name)がこの録音でまだ一度も入っていません。話しているのにこの通知が出たときは、マイクの許可と機材を確認し、録音を止めて始め直してください。ミュート中なら問題ありません"
+                return "マイクの音がまだ一度も入っていません。声を出してもメニューバーの ⚠ が消えなければ、接続と許可を確かめて録音を始め直してください。ヘッドセットのボタンでミュート中なら問題ありません"
             }
         case .sourceFailed:
             let voice = track == .mic ? "自分の声" : "相手の声"

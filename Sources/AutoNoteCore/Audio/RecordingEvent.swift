@@ -38,7 +38,8 @@ public enum RecordingEvent: Sendable, Equatable {
     /// tap that was given up on is heard). Not sent after a writer's failure: that track stays lost.
     case sourceRecovered(Track)
     /// Audio that should be arriving on `track` has not for `seconds` although the source was rebuilt (system audio:
-    /// another app plays, yet only zeros arrive). Sent once per such stretch; the recording goes on.
+    /// another app plays, yet only zeros arrive; the microphone: `MicSilenceWatch`). Sent once per such stretch; the
+    /// recording goes on.
     /// `heardBefore` false: the track has not delivered one non-zero sample in this recording, so the permission to
     /// record it is in doubt too.
     case audioNotArriving(Track, seconds: Int, heardBefore: Bool)

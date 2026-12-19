@@ -21,7 +21,9 @@ public enum NoticeRelay {
     /// place of both and is taken back when the track records again. Nothing about a recording outlives it.
     public static func withdrawals(for e: RecordingEvent) -> [String] {
         switch e {
-        case .audioNotArriving(.system, _, _): [UserNotice.silence(.system).id]
+        case .audioNotArriving(let track, _, _): [UserNotice.silence(track).id]
+        // Silence is wanted now, or the headset's own notice takes over.
+        case .microphoneMuted, .microphoneDetached: notArriving(.mic)
         case .audioArrivingAgain(let track): notArriving(track)
         case .sourceFailed(let track, _), .sourceNotPermitted(let track, _): notArriving(track) + [UserNotice.silence(track).id]
         case .sourceRecovered(let track): [UserNotice.recordingLoss(track, reason: .sourceFailed).id]
