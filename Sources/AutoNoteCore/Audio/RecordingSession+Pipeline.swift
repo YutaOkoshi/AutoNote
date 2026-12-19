@@ -29,6 +29,7 @@ extension RecordingSession {
         // So is the microphone's that starts inside a muted stretch; system audio goes on.
         if track == .mic, micMutes.contains(where: { $0.start <= chunk.start && ($0.end.map { chunk.start < $0 } ?? true) }) { return }
         monitor?.observe(track, chunk: chunk)
+        if track == .mic, micSilence.observe(chunk) { micSilenceEnded() }
         guard writers.accepts(track) else { return }
         let changes: [SegmentChange]
         do {

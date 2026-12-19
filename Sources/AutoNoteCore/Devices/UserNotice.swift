@@ -47,7 +47,7 @@ public enum RegisterAnswer: Equatable, Sendable { case yes, no, never }
 public enum RecordingLossReason: String, Equatable, Sendable {
     /// The track's source or writer failed (`RecordingEvent.sourceFailed`): nothing more is recorded on it.
     case sourceFailed
-    /// Audio that should be arriving has not for a minute although the source was rebuilt
+    /// Audio that should be arriving has not for a minute (the microphone: two) although the source was rebuilt
     /// (`RecordingEvent.audioNotArriving`); the source keeps trying, and the notice is withdrawn when audio is back.
     case notArriving
     /// The same, on a track that has not delivered one non-zero sample in this recording: the permission to record

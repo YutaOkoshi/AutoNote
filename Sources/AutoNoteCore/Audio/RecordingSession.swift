@@ -53,6 +53,8 @@ public actor RecordingSession {
     private var startedAt = Date(timeIntervalSince1970: 0)
     var writers = TrackWriters()
     var monitor: SilenceMonitor?
+    /// One's own voice missing for minutes, at any point of the recording (`audioNotArriving(.mic, …)`).
+    var micSilence = MicSilenceWatch()
     private var silenceWarning = false
     /// Of `failedTracks`, those whose writer failed: they stay failed whatever the source does later.
     private var writerFailedTracks: Set<Track> = []
@@ -197,6 +199,7 @@ public actor RecordingSession {
                 micMutes[micMutes.count - 1].end = at
             }
             let mutes = micMutes
+            forgetMicSilence()
             updateSourcesPaused()
             broadcaster.yield(muted ? .microphoneMuted(at) : .microphoneUnmuted(at))
             Self.logger.notice("\(self.meetingID?.rawValue ?? "-", privacy: .public): microphone \(muted ? "muted" : "unmuted", privacy: .public) at \(String(format: "%.1f", at.seconds), privacy: .public) s")
@@ -234,6 +237,7 @@ public actor RecordingSession {
             let at = elapsed()
             micSource = nil
             micDetachedAt = at
+            forgetMicSilence()
             await mic.stop()
             broadcaster.yield(.microphoneDetached(at))
         }
@@ -277,11 +281,35 @@ public actor RecordingSession {
         let warnings = monitor.tick(now: now, paused: paused, micMuted: microphoneMuted)
         self.monitor = monitor
         for warning in warnings { broadcaster.yield(.silenceWarning(warning)) }
+        let micExpected = !microphoneMuted && micDetachedAt == nil && !failedTracks.contains(.mic)
+        if let seconds = micSilence.tick(now: now, paused: paused, expected: micExpected) { tellMicSilence(seconds) }
         checkDiskSpace(at: now)
         if !warnings.isEmpty, !silenceWarning {
             silenceWarning = true
             do { try await persist { $0.silenceWarning = true } } catch { Self.log("silence flag save", error) }
         }
+    }
+
+    /// Not a loss and no mark on the meeting: a headset's mute button looks the same, and the meeting's row says how
+    /// long the microphone was silent (`AudioLossPresentation.micSilentLabel`).
+    private func tellMicSilence(_ seconds: Int) {
+        Self.logger.notice("\(self.meetingID?.rawValue ?? "-", privacy: .public): the microphone has been silent for \(seconds, privacy: .public) s (\(self.micSilence.heard ? "heard before" : "never heard", privacy: .public)): telling")
+        toldNotArriving.insert(.mic)
+        broadcaster.yield(.audioNotArriving(.mic, seconds: seconds, heardBefore: micSilence.heard))
+    }
+
+    /// A chunk with sound ended a silence that was told.
+    func micSilenceEnded() {
+        guard toldNotArriving.remove(.mic) != nil else { return }
+        Self.logger.notice("\(self.meetingID?.rawValue ?? "-", privacy: .public): the microphone is heard again")
+        broadcaster.yield(.audioArrivingAgain(.mic))
+    }
+
+    /// The microphone was muted, unmuted or detached: what was told about its silence no longer holds (`NoticeRelay`
+    /// takes the notice back on those events), and a later silence counts from zero.
+    private func forgetMicSilence() {
+        micSilence.startOver()
+        toldNotArriving.remove(.mic)
     }
 
     private func checkDiskSpace(at now: TimelineTime) {
@@ -341,6 +369,7 @@ public actor RecordingSession {
         meetingID = id; self.clock = clock; self.startedAt = startedAt
         saver = ManifestSaver(store: manifests, initial: initial)
         monitor = SilenceMonitor(start: .zero); silenceWarning = false; failedTracks = []
+        micSilence = MicSilenceWatch()
         micMutes = []
         toldNotArriving = []; micDetachedAt = nil; writerFailedTracks = []
         lastDiskCheck = nil; diskLowReported = false; diskStopRequested = false

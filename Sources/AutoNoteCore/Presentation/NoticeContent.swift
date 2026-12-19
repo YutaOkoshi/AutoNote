@@ -14,6 +14,8 @@ public enum PrivacyPane {
 
 /// The wording of `UserNotice.recordingLoss`. "Not arriving" may be a false alarm (an app that keeps its output open
 /// in silence looks the same), so it says how to tell and what to do. A failure may also be the disk (a writer).
+/// The microphone's is read at a glance by someone who is speaking, or has muted their headset: what is wrong, when to
+/// ignore it, what to do, in that order and no more.
 public enum RecordingLossCopy {
     /// The short line for the menu bar's menu while the notice is up.
     public static func menuLine(_ track: Track, _ reason: RecordingLossReason) -> String {
@@ -21,7 +23,7 @@ public enum RecordingLossCopy {
         switch reason {
         case .sourceFailed: return "⚠ \(name)を録音できていません"
         case .permissionDenied, .permissionUnanswered: return "⚠ \(name)の録音が許可されていません"
-        case .notArriving, .nothingArrived: return "⚠ \(name)が録音に入っていません"
+        case .notArriving, .nothingArrived: return "⚠ \(track == .mic ? "自分の声" : name)が録音に入っていません"
         }
     }
 
@@ -33,7 +35,7 @@ public enum RecordingLossCopy {
             case .system:
                 return "\(name)が 1 分以上録音に入っていません（ほかのアプリは音を出しています）。相手が話しているのにこの通知が出たときは、録音を止めて始め直してください。相手が黙っている・ミュート中なら問題ありません"
             case .mic:
-                return "\(name)が 1 分以上録音に入っていません。話しているのにこの通知が出たときは、録音を止めて始め直してください。ミュート中なら問題ありません"
+                return "自分の声が \(Int(MicSilenceWatch.noticeSeconds) / 60) 分以上、録音に入っていません。ヘッドセットでミュート中なら問題ありません。話しているなら、マイクの接続を確かめて、録音を始め直してください"
             }
         case .nothingArrived:
             // Nothing was heard on the track since the recording began: the permission may be what is missing.
@@ -41,7 +43,7 @@ public enum RecordingLossCopy {
             case .system:
                 return "\(name)がこの録音でまだ一度も入っていません（ほかのアプリは音を出しています）。相手が話しているのにこの通知が出たときは、システム音声の録音許可を確認し、録音を止めて始め直してください。相手が黙っている・ミュート中なら問題ありません"
             case .mic:
-                return "\(name)がこの録音でまだ一度も入っていません。話しているのにこの通知が出たときは、マイクの許可と機材を確認し、録音を止めて始め直してください。ミュート中なら問題ありません"
+                return "自分の声がまだ一度も録音に入っていません。ヘッドセットでミュート中なら問題ありません。話しているなら、マイクの接続と許可を確かめて、録音を始め直してください"
             }
         case .sourceFailed:
             let voice = track == .mic ? "自分の声" : "相手の声"
