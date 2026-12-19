@@ -222,6 +222,21 @@ private struct InputHoldWithHook: MicrophoneInputHolding {
     func release() {}
 }
 
+/// A display that is never touched: `wakeDisplay` turns only this one on.
+private final class FakeScreen: Sendable {
+    private let state: Mutex<(asleep: Bool, wakes: Int)>
+    init(asleep: Bool) { state = Mutex((asleep, 0)) }
+    var asleep: Bool {
+        get { state.withLock { $0.asleep } }
+        set { state.withLock { $0.asleep = newValue } }
+    }
+    var wakes: Int { state.withLock { $0.wakes } }
+    func hold(isBuiltIn: @escaping @Sendable (AudioDeviceID?) -> Bool) -> BuiltInMicrophoneDisplayHold {
+        BuiltInMicrophoneDisplayHold(isBuiltIn: isBuiltIn, displayIsAsleep: { self.asleep },
+                                     wakeDisplay: { self.state.withLock { $0 = (false, $0.wakes + 1) } })
+    }
+}
+
 /// The real power assertion, as macOS lists it for this process. No microphone is opened.
 @Suite(.serialized) struct BuiltInMicrophoneDisplayHoldTests {
     /// This process's display assertions with AutoNote's name.
@@ -236,7 +251,7 @@ private struct InputHoldWithHook: MicrophoneInputHolding {
     }
 
     @Test func takesOneAssertionForTheBuiltInMicrophoneAndDropsIt() {
-        let hold = BuiltInMicrophoneDisplayHold(isBuiltIn: { $0 == 1 })
+        let hold = BuiltInMicrophoneDisplayHold(isBuiltIn: { $0 == 1 }, displayIsAsleep: { false }, wakeDisplay: {})
         hold.follow(deviceID: 1)   // no recording
         #expect(listed() == 0)
         hold.begin()
@@ -256,12 +271,68 @@ private struct InputHoldWithHook: MicrophoneInputHolding {
     }
 
     @Test func dropsTheAssertionWithTheObject() {
-        var hold: BuiltInMicrophoneDisplayHold? = BuiltInMicrophoneDisplayHold(isBuiltIn: { _ in true })
+        var hold: BuiltInMicrophoneDisplayHold? = BuiltInMicrophoneDisplayHold(isBuiltIn: { _ in true }, displayIsAsleep: { false }, wakeDisplay: {})
         hold?.begin()
         hold?.follow(deviceID: nil)
         #expect(listed() == 1)
         hold = nil
         #expect(listed() == 0)
+    }
+
+    /// A display that is off is turned on when the built-in microphone becomes the input: at the start of a recording,
+    /// and when the input changes to it. Not again while it stays the input: someone may have turned the display off.
+    @Test func turnsOnADisplayThatIsOffWhenTheBuiltInMicrophoneBecomesTheInput() {
+        let screen = FakeScreen(asleep: true)
+        let hold = screen.hold(isBuiltIn: { $0 == 1 })
+        hold.follow(deviceID: 1)   // no recording
+        hold.begin()
+        hold.follow(deviceID: 2)   // another microphone works with the display off
+        #expect(screen.wakes == 0)
+        hold.follow(deviceID: 1)   // the headset went away, the Mac's own microphone takes over
+        #expect(screen.wakes == 1)
+        screen.asleep = true       // turned off by hand; then a rebuild on the same microphone
+        hold.follow(deviceID: 1)
+        #expect(screen.wakes == 1)
+        hold.follow(deviceID: 2)
+        hold.follow(deviceID: 1)
+        #expect(screen.wakes == 2)
+        screen.asleep = true
+        hold.end()
+        hold.follow(deviceID: 1)   // an answer that comes after the recording
+        #expect(screen.wakes == 2)
+        hold.begin()
+        hold.follow(deviceID: 1)   // the next recording
+        #expect(screen.wakes == 3)
+        hold.end()
+    }
+
+    @Test func leavesADisplayThatIsOnAlone() {
+        let screen = FakeScreen(asleep: false)
+        let hold = screen.hold(isBuiltIn: { _ in true })
+        hold.begin()
+        hold.follow(deviceID: nil)
+        #expect(screen.wakes == 0)
+        hold.end()
+    }
+
+    /// Through the microphone source: on, and kept on, before the engine opens the microphone; at the start of a
+    /// recording, and when the default input changes from a headset to the built-in microphone with the display off.
+    @Test(arguments: [true, false]) func theDisplayIsOnBeforeTheEngineOpensTheBuiltInMicrophone(_ atTheStart: Bool) async throws {
+        let time = StepClock(), screen = FakeScreen(asleep: true), builtIn = Mutex(atTheStart)
+        let engine = FakeMicrophoneEngine(), asleepAtStart = Mutex<[Bool]>([])
+        engine.onStart = { asleepAtStart.withLock { $0.append(screen.asleep) } }
+        let src = MicrophoneSource(deviceUID: nil, clock: .fake(), permission: FakeMicrophonePermission(.authorized), engine: engine,
+                                   lookup: FakeDeviceLookup(devices: [:]), policy: micRecoveryTestPolicy,
+                                   displayHold: screen.hold(isBuiltIn: { _ in builtIn.withLock { $0 } }), now: time.now)
+        try await src.start { _ in }
+        if !atTheStart {
+            builtIn.withLock { $0 = true }
+            engine.needsRebuild = true
+            #expect(await reach(time, src) { engine.startCount == 2 })
+        }
+        #expect(asleepAtStart.withLock { $0 } == (atTheStart ? [false] : [true, false]))
+        #expect(screen.wakes == 1)
+        await src.stop()
     }
 
     /// Only the Mac's own microphone; values of real devices in docs/superpowers/research/2026-10-24-spike-results.md.
