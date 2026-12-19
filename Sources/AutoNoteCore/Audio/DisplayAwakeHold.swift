@@ -84,9 +84,9 @@ public final class BuiltInMicrophoneDisplayHold: DisplayAwakeHolding, Sendable {
         var id = IOPMAssertionID(0)
         let status = IOPMAssertionDeclareUserActivity(assertionName as CFString, kIOPMUserActiveLocal, &id)
         if status == kIOReturnSuccess {
-            logger.notice("display awake hold: the display was off, turned on")
+            logger.notice("display awake hold: the display is off, asked macOS to turn it on")
         } else {
-            logger.error("display awake hold: the display is off and could not be turned on (\(status))")
+            logger.error("display awake hold: the display is off, macOS refused to turn it on (\(status))")
         }
     }
 

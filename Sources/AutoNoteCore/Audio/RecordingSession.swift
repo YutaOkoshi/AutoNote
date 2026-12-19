@@ -62,6 +62,9 @@ public actor RecordingSession {
     private var toldNotArriving: Set<Track> = []
     /// Since when the microphone is detached (`detachMicrophone`) without having come back.
     private var micDetachedAt: TimelineTime?
+    /// The microphone was detached and nothing has tried to attach one since: the user was told that the device is
+    /// gone. After a try its silence counts again, also when the try failed and the recording goes on without one.
+    private var micAwaited = false
     /// Tracks whose source or writer failed during this meeting (`.sourceFailed`): lossy whatever their counters say.
     private var failedTracks: Set<Track> = []
     private var lastDiskCheck: TimelineTime?
@@ -237,6 +240,7 @@ public actor RecordingSession {
             let at = elapsed()
             micSource = nil
             micDetachedAt = at
+            micAwaited = true
             forgetMicSilence()
             await mic.stop()
             broadcaster.yield(.microphoneDetached(at))
@@ -248,6 +252,7 @@ public actor RecordingSession {
         try await serialized {
             let (_, clock) = try active()
             guard let queue else { throw RecordingError.notRecording }
+            micAwaited = false
             if let old = micSource {
                 micSource = nil
                 await old.stop()
@@ -281,7 +286,7 @@ public actor RecordingSession {
         let warnings = monitor.tick(now: now, paused: paused, micMuted: microphoneMuted)
         self.monitor = monitor
         for warning in warnings { broadcaster.yield(.silenceWarning(warning)) }
-        let micExpected = !microphoneMuted && micDetachedAt == nil && !failedTracks.contains(.mic)
+        let micExpected = !microphoneMuted && !micAwaited && !failedTracks.contains(.mic)
         if let seconds = micSilence.tick(now: now, paused: paused, expected: micExpected) { tellMicSilence(seconds) }
         checkDiskSpace(at: now)
         if !warnings.isEmpty, !silenceWarning {
@@ -369,7 +374,7 @@ public actor RecordingSession {
         meetingID = id; self.clock = clock; self.startedAt = startedAt
         saver = ManifestSaver(store: manifests, initial: initial)
         monitor = SilenceMonitor(start: .zero); silenceWarning = false; failedTracks = []
-        micSilence = MicSilenceWatch()
+        micSilence = MicSilenceWatch(); micAwaited = false
         micMutes = []
         toldNotArriving = []; micDetachedAt = nil; writerFailedTracks = []
         lastDiskCheck = nil; diskLowReported = false; diskStopRequested = false

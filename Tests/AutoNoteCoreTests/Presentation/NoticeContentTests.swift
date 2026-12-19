@@ -129,8 +129,8 @@ import AutoNoteCore
         #expect(NoticeRelay.withdrawals(for: .diskSpaceLow(availableBytes: 1)).isEmpty)
     }
 
-    /// One's own voice is missing: read at a glance in a meeting, so short; first what is wrong, then when to ignore
-    /// it, then what to do. It stands in for the warning of the first 15 s, and goes when the voice is back, when the
+    /// One's own voice is missing: read at a glance in a meeting, so short: what is wrong, what to do, when to
+    /// ignore it. It stands in for the warning of the first 15 s, and goes when the voice is back, when the
     /// microphone is muted in AutoNote and when the headset goes away (which has its own notice).
     @Test func relayAMissingVoice() {
         let silent = RecordingEvent.audioNotArriving(.mic, seconds: 120, heardBefore: true)
@@ -143,10 +143,10 @@ import AutoNoteCore
             #expect(NoticeRelay.withdrawals(for: event) == notArriving)
         }
         let heard = NoticeContent.make(.recordingLoss(.mic, reason: .notArriving))
-        #expect(heard.body == "自分の声が 2 分以上、録音に入っていません。ヘッドセットでミュート中なら問題ありません。話しているなら、マイクの接続を確かめて、録音を始め直してください")
+        #expect(heard.body == "マイクの音がまったく入っていません（2 分以上）。自分の声が録れないので、接続を確かめて録音を始め直してください。ヘッドセットのボタンでミュート中なら不要です")
         #expect(heard.buttons.isEmpty && NoticeContent.needsAttention(category: heard.category))
         let nothing = NoticeContent.make(.recordingLoss(.mic, reason: .nothingArrived))
-        #expect(nothing.body == "自分の声がまだ一度も録音に入っていません。ヘッドセットでミュート中なら問題ありません。話しているなら、マイクの接続と許可を確かめて、録音を始め直してください")
+        #expect(nothing.body == "マイクの音がまだ一度も入っていません。自分の声が録れないので、接続と許可を確かめて録音を始め直してください。ヘッドセットのボタンでミュート中なら不要です")
         #expect(nothing.buttons.map(\.title) == ["システム設定を開く"] && nothing.userInfo["track"] == "mic")
         // The number in the words is the number of the rule.
         #expect(MicSilenceWatch.noticeSeconds == 120)

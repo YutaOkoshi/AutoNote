@@ -57,6 +57,16 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(silence(&w, from: 132, seconds: 130) == [120])
     }
 
+    /// The silence begins where the sound ended, also when the recording's clock ran long before the first look (a
+    /// start that Core Audio held up for minutes).
+    @Test func timeBeforeTheLastSoundDoesNotCount() {
+        var w = MicSilenceWatch()
+        #expect(w.observe(AudioFixtures.tone(start: 130, seconds: 1)) == false)
+        #expect(w.tick(now: t(132), paused: false, expected: true) == nil)
+        #expect(silence(&w, from: 132, seconds: 118).isEmpty)
+        #expect(silence(&w, from: 250, seconds: 1) == [120])
+    }
+
     /// A pause stands still; a microphone nobody expects sound from (muted in AutoNote, detached, failed) starts over.
     @Test func pausedTimeIsLeftOutAndUnexpectedSilenceStartsOver() {
         var w = MicSilenceWatch()
@@ -102,7 +112,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     @Test func tellsASilenceThatBeginsAfterTheFirstMoment() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
-        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 1)); await h.session.waitUntilIdle()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
         await silent(h, from: 10, seconds: 300)
         let m = try await h.session.stop()
@@ -115,7 +125,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
         await silent(h, from: 0, seconds: 130)
-        await h.mic.emit(AudioFixtures.tone(start: 130, seconds: 1)); await h.session.waitUntilIdle()
+        await h.mic.emit(AudioFixtures.tone(start: 130, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
         await silent(h, from: 140, seconds: 130)
         _ = try await h.session.stop()
@@ -127,7 +137,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     @Test func aMuteInAutoNoteTakesItBackAndStartsOver() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
-        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 1)); await h.session.waitUntilIdle()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
         await silent(h, from: 10, seconds: 120)
         try await h.session.setMicrophoneMuted(true)
@@ -143,7 +153,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     @Test func aShortMuteDoesNotSilenceTheNoticeForGood() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
-        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 1)); await h.session.waitUntilIdle()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
         await silent(h, from: 10, seconds: 120)
         try await h.session.setMicrophoneMuted(true)
@@ -151,6 +161,51 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         await silent(h, from: 130, seconds: 120)
         _ = try await h.session.stop()
         #expect(words(await eventsUntilStopped(events)) == ["silent 120", "muted", "unmuted", "silent 120"])
+    }
+
+    /// The headset came back but could not be opened, nor could the default input: the recording goes on without a
+    /// microphone and no other notice says so.
+    @Test func aMicrophoneThatDidNotComeBackIsTold() async throws {
+        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let events = await h.session.events()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
+        h.clock.advance(10); await h.session.tick()
+        try await h.session.detachMicrophone()
+        for _ in 0..<20 { h.clock.advance(10); await h.session.tick() }      // waiting for the headset: its own notice
+        for _ in 0..<2 {
+            h.factory.nextMicrophone = FakeAudioSource(track: .mic, startError: FakeError(message: "boom"))
+            await #expect(throws: FakeError.self) { try await h.session.attachMicrophone(deviceUID: nil) }
+        }
+        for _ in 0..<30 { h.clock.advance(10); await h.session.tick() }
+        _ = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)) == ["detached", "silent 120"])
+    }
+
+    /// The notice goes with the headset (`NoticeRelay`); one that comes back silent is told again.
+    @Test func aHeadsetThatComesBackSilentIsToldAgain() async throws {
+        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let events = await h.session.events()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
+        h.clock.advance(10); await h.session.tick()
+        await silent(h, from: 10, seconds: 120)
+        try await h.session.detachMicrophone()
+        h.factory.nextMicrophone = FakeAudioSource(track: .mic)
+        try await h.session.attachMicrophone(deviceUID: nil)                    // no tick in between
+        for _ in 0..<12 { h.clock.advance(10); await h.session.tick() }
+        _ = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)) == ["silent 120", "detached", "attached", "silent 120"])
+    }
+
+    /// The session is used again and again: a recording that ended silent does not keep the next one from being told.
+    @Test func theNextRecordingStartsAfresh() async throws {
+        let h = try await SessionHarness.make()
+        for _ in 0..<2 {
+            _ = try await h.session.start(.init(language: .ja))
+            let events = await h.session.events()
+            await silent(h, from: 0, seconds: 120)
+            _ = try await h.session.stop()
+            #expect(words(await eventsUntilStopped(events)) == ["15 s", "neverHeard 120"])
+        }
     }
 
     /// A microphone that could not be opened has its own notice: nothing more is said about its silence.
@@ -166,15 +221,15 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     @Test func pausedTimeDoesNotCount() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
-        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 1)); await h.session.waitUntilIdle()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
-        await silent(h, from: 10, seconds: 90)                                  // 100 s with the rest of the first tick
+        await silent(h, from: 10, seconds: 100)
         try await h.session.pause()
-        await silent(h, from: 100, seconds: 600)
+        await silent(h, from: 110, seconds: 600)
         try await h.session.resume()
-        await silent(h, from: 700, seconds: 10)
-        #expect(await !h.session.micSilence.told)
         await silent(h, from: 710, seconds: 10)
+        #expect(await !h.session.micSilence.told)
+        await silent(h, from: 720, seconds: 10)
         _ = try await h.session.stop()
         #expect(words(await eventsUntilStopped(events)) == ["silent 120"])
     }
@@ -183,7 +238,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     @Test func aDetachedOrFailedMicrophoneIsNotCalledSilent() async throws {
         let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
-        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 1)); await h.session.waitUntilIdle()
+        await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
         try await h.session.detachMicrophone()
         for _ in 0..<30 { h.clock.advance(10); await h.session.tick() }
