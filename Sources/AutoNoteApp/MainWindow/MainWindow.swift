@@ -23,7 +23,10 @@ struct MainWindow: View {
         .background {
             Color.clear
                 .onAppear { shell.isMainWindowOpen = true }
-                .onDisappear { shell.isMainWindowOpen = false }
+                .onDisappear {
+                    shell.isMainWindowOpen = false
+                    if let model = shell.env?.model { Task { await model.windowClosed() } }
+                }
         }
     }
 }
@@ -95,7 +98,7 @@ private struct MainWindowContent: View {
                     let target = new.first.map { MeetingID(rawValue: $0) }
                     guard target != model.selectedMeetingID else { return }
                     Task { @MainActor in
-                        if await unsaved.mayLeave() { model.selectedMeetingID = target }
+                        if await unsaved.mayLeave() { await model.selectInList(target) }
                     }
                 })
     }

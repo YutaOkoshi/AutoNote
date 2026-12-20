@@ -108,6 +108,8 @@ public protocol MeetingsPort: Sendable {
     func merge(_ ids: [MeetingID]) async throws -> MeetingID
     func recover(_ id: MeetingID) async throws
     func discard(_ id: MeetingID) async throws
+    /// Remembers across launches that the meeting's 「完全な無音でした」 line was put away (`MeetingRow.micSilentSeen`).
+    func markMicSilenceSeen(_ id: MeetingID) async throws
     /// `transcripts/<id>/live-summary.json`; nil when the meeting has none.
     func liveSummary(_ id: MeetingID) async throws -> LiveSummaryState?
 }

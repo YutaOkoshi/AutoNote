@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+import os
+
+private let logger = Logger(subsystem: "com.yutaokoshi.autonote", category: "AppModel")
 
 public enum UserAction: Equatable, Sendable {
     case start, stop, pause, resume, bookmark(String?), cancelCountdown, setLanguage(Language), regenerate(MeetingID)
@@ -9,6 +12,8 @@ public enum UserAction: Equatable, Sendable {
     case setMicrophoneMuted(Bool), toggleMicrophoneMute
     case redetectClaude, redetectClaudeAndRerun(MeetingID), retryModelDownload, installGuide
     case merge([MeetingID])
+    /// × on a meeting's 「完全な無音でした」 line in the list.
+    case dismissMicSilence(MeetingID)
     /// A change to the questions to ask (the draft or a meeting's).
     case editQuestion(LiveQuestionEdit, in: LiveQuestionScope)
     /// 「翻訳する」 / 「訳し直す」 / 「再試行」 of a meeting's transcript.
@@ -94,6 +99,8 @@ public enum UserAction: Equatable, Sendable {
     @ObservationIgnored private let ports: AppPorts
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let timeZone: TimeZone
+    /// Put away in this launch; a reload that read the rows just before must not bring the line back.
+    @ObservationIgnored private var micSilenceSeen: Set<MeetingID> = []
     @ObservationIgnored private var queueKey: [String] = []
     /// For `settle()`: streams subscribed so far and stream elements applied so far.
     @ObservationIgnored private var subscribed = 0
@@ -159,11 +166,50 @@ public enum UserAction: Equatable, Sendable {
 
     private func reloadMeetings() async {
         do {
-            meetings = try await ports.meetings.rows()
+            let rows = try await ports.meetings.rows()
+            meetings = rows.map(withoutSeenMicSilence)
             meetingsChanged()
         } catch {
             lastError = CommandRouter.ipcError(error).message
         }
+    }
+
+    /// The person clicked a meeting in the list. Opening it puts its 「完全な無音でした」 line away, and so does leaving
+    /// the one shown until now. The selections the app makes itself (a stop, finished minutes) do neither: nobody may
+    /// have been looking, and the line would be gone before anyone read it.
+    public func selectInList(_ id: MeetingID?) async {
+        let left = selectedMeetingID
+        selectedMeetingID = id
+        if let left, left != id { await opened(left) }
+        if let id { await opened(id) }
+    }
+
+    /// The person closed the window; the meeting it showed was open.
+    public func windowClosed() async {
+        if let id = selectedMeetingID { await opened(id) }
+    }
+
+    /// Only a meeting with the line is recorded; one not listed yet (a notice tap that launched the app) counts too,
+    /// the one being recorded does not.
+    private func opened(_ id: MeetingID) async {
+        guard recorder.meetingID != id else { return }
+        if let row = meetings.first(where: { $0.id == id.rawValue }), row.micSilentNotice == nil { return }
+        do { try await putMicSilenceAway(id) } catch {
+            logger.error("\(id.rawValue, privacy: .public): could not remember the opened meeting (\(String(describing: type(of: error)), privacy: .public))")
+        }
+    }
+
+    private func putMicSilenceAway(_ id: MeetingID) async throws {
+        try await ports.meetings.markMicSilenceSeen(id)
+        micSilenceSeen.insert(id)
+        meetings = meetings.map(withoutSeenMicSilence)
+    }
+
+    private func withoutSeenMicSilence(_ row: MeetingRow) -> MeetingRow {
+        guard row.micSilentNotice != nil, micSilenceSeen.contains(MeetingID(rawValue: row.id)) else { return row }
+        var row = row
+        row.micSilentSeen = true
+        return row
     }
 
     /// Minutes for `id` are written. Selects it in the open window only for a meeting recorded in this launch, once,
@@ -278,7 +324,10 @@ public enum UserAction: Equatable, Sendable {
         case .openLatestMinutes:
             guard let file = try await ports.meetings.latestMinutesFile() else { throw AppCommandError.notFound("議事録がまだありません") }
             await ports.opener.open(file)
-        case .open(let id): selectedMeetingID = id
+        case .open(let id):
+            selectedMeetingID = id
+            await opened(id)
+        case .dismissMicSilence(let id): try await putMicSilenceAway(id)
         case .notice(let action): try await handle(action, origin: origin)
         case .toggleRecording:
             // A manual start from the countdown discards it (§5.9); the grace period stops (ruling X34).
@@ -323,6 +372,7 @@ public enum UserAction: Equatable, Sendable {
             await ports.recorder.handleNotice(action, origin: origin)
         case .openMeeting(let id):
             selectedMeetingID = id
+            await opened(id)
         case .retry(let id):
             try await ports.queue.retry(id)
         case .resolveOverwrite(let id, let overwrite):

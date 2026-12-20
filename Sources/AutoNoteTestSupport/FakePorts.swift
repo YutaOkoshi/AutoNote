@@ -250,6 +250,7 @@ public actor FakeMeetingsPort: MeetingsPort {
         return mergedID
     }
 
+    public func markMicSilenceSeen(_ id: MeetingID) throws { try record("markMicSilenceSeen(\(id.rawValue))") }
     public func recover(_ id: MeetingID) throws { try record("recover(\(id.rawValue))") }
     public func discard(_ id: MeetingID) throws { try record("discard(\(id.rawValue))") }
 

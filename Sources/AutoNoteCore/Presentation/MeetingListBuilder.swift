@@ -10,9 +10,11 @@ public enum MeetingListBuilder {
     /// A meeting combined into another one (`mergedInto`) is left out, whatever the index says.
     /// A meeting the output folder does not hold (it was written to a previous output folder) keeps the title and
     /// path of the note last written, while that file exists (`fileExists`).
+    /// `micSilenceSeen`: the meeting's 「完全な無音でした」 line was put away (asked only for a meeting that has one).
     public static func build(index: [IndexEntry], manifests: [Manifest], queue: QueueStatus, outputFolder: URL?,
                              timeZone: TimeZone = .current,
-                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> [MeetingRow] {
+                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+                             micSilenceSeen: (MeetingID) -> Bool = { _ in false }) -> [MeetingRow] {
         let entries = Dictionary(index.map { ($0.meetingID, $0) }, uniquingKeysWith: { a, _ in a })
         let byID = Dictionary(manifests.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let jobs = Dictionary(queue.items.map { ($0.meetingID, $0) }, uniquingKeysWith: { _, b in b })
@@ -39,6 +41,7 @@ public enum MeetingListBuilder {
             row.audioLossHelp = AudioLossPresentation.help(manifest?.audioLoss)
             row.micSilentLabel = AudioLossPresentation.micSilentLabel(health: manifest?.audioHealth, losses: manifest?.audioLoss,
                                                                        recordedSeconds: manifest?.duration)
+            if row.micSilentLabel != nil, micSilenceSeen(id) { row.micSilentSeen = true }
             row.summaryFirstLine = entry.flatMap { $0.firstLine.isEmpty ? nil : $0.firstLine }
             if let job = jobs[id.rawValue] { apply(job, to: &row) }
             return row

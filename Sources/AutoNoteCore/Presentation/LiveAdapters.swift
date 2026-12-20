@@ -289,11 +289,19 @@ public struct MeetingsAdapter: MeetingsPort {
             index = try wrappingSync { try VaultScanner.scan(outputFolder: vault.folder) }
         }
         return MeetingListBuilder.build(index: index, manifests: await manifests.all(), queue: await queueStatus(),
-                                        outputFolder: vault?.folder, timeZone: timeZone)
+                                        outputFolder: vault?.folder, timeZone: timeZone,
+                                        micSilenceSeen: { exists(paths.micSilenceSeenFile($0)) })
     }
 
     public func latestMinutesFile() async throws -> URL? {
         try await rows().first { $0.filePath != nil }?.filePath.map { URL(filePath: $0) }
+    }
+
+    /// Only for a meeting the app still has: the marker never brings a deleted meeting's folder back.
+    public func markMicSilenceSeen(_ id: MeetingID) async throws {
+        let file = paths.micSilenceSeenFile(id)
+        guard exists(paths.manifestFile(id)), !exists(file) else { return }
+        try wrappingSync { try Data().write(to: file) }
     }
 
     public func manifest(_ id: MeetingID) async throws -> Manifest {

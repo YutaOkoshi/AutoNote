@@ -592,6 +592,84 @@ import AutoNoteTestSupport
         #expect(model.justSaved == nil)
     }
 
+    // MARK: - The 「完全な無音でした」 line of past recordings
+
+    private func silentRow(_ id: MeetingID) -> MeetingRow {
+        MeetingRow(id: id.rawValue, startedAt: now, state: .minutesGenerated, micSilentLabel: "無音でした")
+    }
+
+    private func notices(_ model: AppModel) -> [String] { model.meetings.filter { $0.micSilentNotice != nil }.map(\.id) }
+
+    private func marks(_ fakes: FakePorts) async -> [String] {
+        await fakes.meetings.calls.filter { $0.hasPrefix("markMicSilenceSeen") }
+    }
+
+    @Test func openingAMeetingPutsItsSilenceLineAway() async {
+        let fakes = FakePorts()
+        let (model, task) = await start(fakes)
+        defer { task.cancel() }
+        await setRows(fakes, model, [silentRow(m1), silentRow(m2)])
+        #expect(notices(model) == [m1.rawValue, m2.rawValue])
+        await model.selectInList(m1)
+        #expect(model.selectedMeetingID == m1 && notices(model) == [m2.rawValue])
+        // The fake still returns the rows as they were, like a reload that was already reading: it stays away.
+        await model.refresh()
+        #expect(notices(model) == [m2.rawValue])
+        #expect(model.meetings.allSatisfy { $0.micSilentLabel != nil })
+        await model.perform(.notice(.openMeeting(m2)))
+        #expect(notices(model).isEmpty)
+        // Opened again: nothing left to remember.
+        await model.selectInList(m1)
+        #expect(await marks(fakes) == ["markMicSilenceSeen(\(m1.rawValue))", "markMicSilenceSeen(\(m2.rawValue))"])
+    }
+
+    @Test func dismissingTheSilenceLineKeepsTheSelection() async {
+        let fakes = FakePorts()
+        let (model, task) = await start(fakes)
+        defer { task.cancel() }
+        await setRows(fakes, model, [silentRow(m1), silentRow(m2)])
+        // Not saved: the line stays and the window says why.
+        await fakes.meetings.setNextError(.failed("書き込めません"))
+        await model.perform(.dismissMicSilence(m1))
+        #expect(notices(model) == [m1.rawValue, m2.rawValue] && model.lastError == "書き込めません")
+        await model.perform(.dismissMicSilence(m1))
+        #expect(notices(model) == [m2.rawValue])
+        #expect(model.selectedMeetingID == nil && model.lastError == nil)
+    }
+
+    /// The app selects a stopped meeting itself: its line stays until the person leaves that meeting or closes the window.
+    @Test func selectingAfterAStopIsNotOpening() async {
+        let fakes = FakePorts()
+        let (model, task) = await start(fakes)
+        defer { task.cancel() }
+        await setRows(fakes, model, [silentRow(m1), silentRow(m2)])
+        await fakes.events.send(.stopped(manifest(m1, seconds: 600), .manual))
+        await waitUntil { model.selectedMeetingID == m1 }
+        await fakes.events.send(.stopped(manifest(m2, seconds: 600), .manual))
+        await waitUntil { model.selectedMeetingID == m2 }
+        await model.settle()
+        #expect(notices(model) == [m1.rawValue, m2.rawValue])
+        await model.selectInList(nil)
+        #expect(notices(model) == [m1.rawValue])
+        model.selectedMeetingID = m1
+        await model.windowClosed()
+        #expect(notices(model).isEmpty)
+    }
+
+    /// Looking at the recording under way is not opening it: its line does not exist yet.
+    @Test func theRecordingUnderWayIsNotOpened() async {
+        let fakes = FakePorts()
+        let (model, task) = await start(fakes)
+        defer { task.cancel() }
+        await fakes.recorder.send(recording(m1))
+        await model.settle()
+        await model.selectInList(m1)
+        #expect(await marks(fakes).isEmpty)
+        // A notice tap that launched the app: the rows are not read yet, and it still counts.
+        await model.perform(.notice(.openMeeting(m2)))
+        #expect(await marks(fakes) == ["markMicSilenceSeen(\(m2.rawValue))"])
+    }
+
     @Test func tooShortPromptsFollowRows() async {
         let fakes = FakePorts()
         let (model, task) = await start(fakes)
