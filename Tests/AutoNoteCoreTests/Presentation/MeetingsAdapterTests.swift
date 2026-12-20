@@ -151,4 +151,36 @@ import AutoNoteTestSupport
         #expect(try await f.adapter.liveSummary(f.id) == s)
         #expect(try await f.adapter.liveSummary(MeetingID(rawValue: "20261024-1500-c3d4")) == nil)
     }
+
+    /// Putting the silence line away survives a relaunch (a second adapter over the same data), touches no other
+    /// meeting, and leaves what was recorded as it was.
+    @Test func micSilenceSeenSurvivesARelaunch() async throws {
+        let f = try await Fixture()
+        _ = try await f.output.rebuild(outputFolder: nil)
+        let other = MeetingID(rawValue: "20261024-1500-c3d4")
+        for id in [f.id, other] {
+            var m = Samples.manifest
+            m.id = id
+            m.endedAt = m.startedAt.addingTimeInterval(4140)
+            m.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 1186, restarts: 0, callbacks: 1, droppedFrames: 0)]
+            try await f.manifests.save(m)
+        }
+        #expect(try await f.adapter.rows().filter { $0.micSilentNotice != nil }.count == 2)
+        let before = try Data(contentsOf: f.paths.manifestFile(f.id))
+        try await f.adapter.markMicSilenceSeen(f.id)
+        try await f.adapter.markMicSilenceSeen(f.id)   // again is fine
+
+        let relaunched = MeetingsAdapter(paths: f.paths, manifests: ManifestStore(paths: f.paths), settings: SettingsStore(paths: f.paths),
+                                         output: f.output, importer: AudioImporter(paths: f.paths, manifests: f.manifests),
+                                         crashRecovery: CrashRecovery(paths: f.paths, manifests: f.manifests), route: { _ in })
+        let rows = Dictionary(uniqueKeysWithValues: try await relaunched.rows().map { ($0.id, $0) })
+        #expect(rows[f.id.rawValue]?.micSilentNotice == nil && rows[f.id.rawValue]?.micSilentLabel != nil)
+        #expect(rows[other.rawValue]?.micSilentNotice != nil)
+        #expect(try Data(contentsOf: f.paths.manifestFile(f.id)) == before)
+
+        // The marker goes with the meeting, and never brings a deleted one's folder back.
+        try await f.manifests.delete(f.id)
+        try await f.adapter.markMicSilenceSeen(f.id)
+        #expect(!FileManager.default.fileExists(atPath: f.paths.meetingDirectory(f.id).path))
+    }
 }

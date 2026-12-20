@@ -46,6 +46,9 @@ public struct AppPaths: Sendable, Equatable {
         recordingsDirectory.appending(path: id.rawValue, directoryHint: .isDirectory)
     }
     public func manifestFile(_ id: MeetingID) -> URL { meetingDirectory(id).appending(path: "manifest.json") }
+    /// Exists once the list's 「完全な無音でした」 line of the meeting was put away (the meeting was opened, or ×). Its own
+    /// file, so the manifest, which the recorder and the queue write, keeps only what was recorded.
+    public func micSilenceSeenFile(_ id: MeetingID) -> URL { meetingDirectory(id).appending(path: "mic-silence-seen") }
     public func tracksDirectory(_ id: MeetingID) -> URL { meetingDirectory(id).appending(path: "tracks", directoryHint: .isDirectory) }
     public func transcriptsDirectory(_ id: MeetingID) -> URL {
         root.appending(path: "transcripts", directoryHint: .isDirectory).appending(path: id.rawValue, directoryHint: .isDirectory)

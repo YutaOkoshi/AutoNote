@@ -145,6 +145,11 @@ import AutoNoteTestSupport
         let silent = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil).first)
         #expect(silent.micSilentLabel == "マイクが約 20 分、完全な無音でした（ミュートしていたなら問題ありません）")
         #expect(silent.audioLossLabel == nil)
+        #expect(silent.micSilentNotice == silent.micSilentLabel && !json.contains("mic_silent_seen"))
+        // Put away: the list says nothing, the fact stays on the row.
+        let seen = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil,
+                                                         micSilenceSeen: { $0 == m.id }).first)
+        #expect(seen.micSilentNotice == nil && seen.micSilentSeen == true && seen.micSilentLabel == silent.micSilentLabel)
         #expect(try AutoNoteJSON.decoder().decode(MeetingRow.self, from: Data(json.utf8)).audioLossLabel == nil)
     }
 

@@ -18,8 +18,10 @@ struct MeetingListView: View {
     var body: some View {
         List(selection: $selection) {
             ForEach(model.meetings) { row in
-                MeetingListRow(row: row, failures: failures(of: row.id))
-                    .tag(row.id)
+                MeetingListRow(row: row, failures: failures(of: row.id)) {
+                    Task { await model.perform(.dismissMicSilence(MeetingID(rawValue: row.id))) }
+                }
+                .tag(row.id)
             }
         }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -73,6 +75,7 @@ extension MeetingListView {
 private struct MeetingListRow: View {
     let row: MeetingRow
     let failures: [String]
+    let onDismissMicSilence: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -106,11 +109,18 @@ private struct MeetingListRow: View {
                     .help(row.audioLossHelp ?? "")
             }
             // Not a loss (a muted headset looks the same), so in the row's ordinary colour.
-            if let silent = row.micSilentLabel {
-                Label(silent, systemImage: "mic.slash")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+            if let silent = row.micSilentNotice {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Label(silent, systemImage: "mic.slash")
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Button("知らせを消す", systemImage: "xmark", action: onDismissMicSilence)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .help("知らせを消す")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
             ForEach(failures, id: \.self) { name in
                 Label("Automation 失敗: \(name)", systemImage: "exclamationmark.octagon")

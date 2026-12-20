@@ -116,11 +116,17 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// 「マイクが約 20 分、完全な無音でした（ミュートしていたなら問題ありません）」 when the microphone delivered only
     /// zeros for long; not a loss (`AudioLossPresentation.micSilentLabel`). nil otherwise.
     public var micSilentLabel: String?
+    /// true once that line was put away: the meeting was opened, or × was pressed. nil otherwise. `micSilentLabel`
+    /// stays, because the microphone was silent all the same; the list shows `micSilentNotice`.
+    public var micSilentSeen: Bool?
+
+    /// What the meeting list shows: `micSilentLabel` until it was put away.
+    public var micSilentNotice: String? { micSilentSeen == true ? nil : micSilentLabel }
 
     public init(id: String = "", title: String = "", startedAt: Date = Date(timeIntervalSince1970: 0), durationMinutes: Int? = nil,
                 durationSeconds: Int? = nil, state: MeetingRowState = .recorded, progressLabel: String? = nil, filePath: String? = nil,
                 silenceWarning: Bool = false, summaryFirstLine: String? = nil, audioLossLabel: String? = nil,
-                audioLossHelp: String? = nil, micSilentLabel: String? = nil) {
+                audioLossHelp: String? = nil, micSilentLabel: String? = nil, micSilentSeen: Bool? = nil) {
         self.id = id
         self.title = title
         self.startedAt = startedAt
@@ -134,6 +140,7 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
         self.audioLossLabel = audioLossLabel
         self.audioLossHelp = audioLossHelp
         self.micSilentLabel = micSilentLabel
+        self.micSilentSeen = micSilentSeen
     }
 }
 
