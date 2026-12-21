@@ -4,13 +4,14 @@ import SwiftUI
 
 /// 「提案の Plugin」 in the Automations tab: what the plugins folder holds, a switch per plugin, and why one cannot run.
 struct SuggestionPluginsSection: View {
-    let env: AppEnvironment
+    let paths: AppPaths
+    let settings: SettingsStore
 
     @State private var listing = SuggestionPluginListing()
     @State private var disabled: Set<String> = []
     @State private var message: String?
 
-    private var folder: URL { env.paths.suggestionPluginsDirectory }
+    private var folder: URL { paths.suggestionPluginsDirectory }
 
     var body: some View {
         Section {
@@ -33,9 +34,9 @@ struct SuggestionPluginsSection: View {
             HStack {
                 Button(SuggestionPresentation.openFolder) { openFolder() }
                 Button(SuggestionPresentation.showLog) {
-                    NSWorkspace.shared.activateFileViewerSelecting([env.paths.suggestionsLogFile])
+                    NSWorkspace.shared.activateFileViewerSelecting([paths.suggestionsLogFile])
                 }
-                .disabled(!FileManager.default.fileExists(atPath: env.paths.suggestionsLogFile.path))
+                .disabled(!FileManager.default.fileExists(atPath: paths.suggestionsLogFile.path))
             }
         } header: {
             Text(SuggestionPresentation.settingsTitle)
@@ -52,14 +53,14 @@ struct SuggestionPluginsSection: View {
 
     private func reload() async {
         listing = SuggestionPluginFolder(url: folder).load()
-        if let s = try? await env.settings.load() { disabled = Set(s.disabledSuggestionPlugins) }
+        if let s = try? await settings.load() { disabled = Set(s.disabledSuggestionPlugins) }
     }
 
     /// The scheduler reads the settings again within two seconds, a recording in progress included.
     private func set(_ id: String, on: Bool) {
         Task {
             do {
-                let new = try await env.settings.update { s in
+                let new = try await settings.update { s in
                     s.disabledSuggestionPlugins.removeAll { $0 == id }
                     if !on { s.disabledSuggestionPlugins.append(id) }
                 }
