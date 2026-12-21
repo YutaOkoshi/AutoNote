@@ -45,7 +45,8 @@ import AutoNoteTestSupport
         ("[]", .unreadable("最上位がオブジェクトではありません")),
         ("{}", .unreadable("suggestions の配列がありません")),
         (#"{"protocol_version":2,"suggestions":[]}"#, .unsupportedVersion("2")),
-        (#"{"protocol_version":"1","suggestions":[]}"#, .unsupportedVersion("1")),
+        (#"{"protocol_version":"1","suggestions":[]}"#, .unreadable("protocol_version が数ではありません")),
+        (#"{"protocol_version":true,"suggestions":[]}"#, .unreadable("protocol_version が数ではありません")),
     ])
     func anUnreadableReplyFails(_ text: String, _ failure: SuggestionFailure) {
         #expect(throws: failure) { try parse(text) }

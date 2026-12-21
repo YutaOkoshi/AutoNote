@@ -45,6 +45,8 @@ public struct DevSuggestArguments: Equatable, Sendable {
 /// `autonote dev suggest`: runs every plugin once the way the app does, on a transcript from a file. It writes nothing
 /// to the data folder.
 public enum DevSuggest {
+    struct Problem: Error, CustomStringConvertible { let description: String }
+
     /// The one JSON line printed.
     public struct Line: Encodable, Equatable, Sendable {
         public struct Plugin: Encodable, Equatable, Sendable {
@@ -101,13 +103,23 @@ public enum DevSuggest {
     }
 
     /// The plugins to run: those in the folder that was named, or those in the app's folder that are switched on.
-    /// Throws when the switches cannot be read (`SettingsStore` would move the file aside and switch everything on).
+    /// Throws when it is not known what is switched off, and when a plugin itself was named: run from inside, its
+    /// `plugin.json` would not count.
     public static func find(_ o: DevSuggestArguments, paths: AppPaths) throws -> (listing: SuggestionPluginListing, switchedOff: [String]) {
-        if let named = o.plugins { return (SuggestionPluginFolder(url: named).load(), []) }
+        if let named = o.plugins {
+            var isFolder: ObjCBool = false
+            let exists = FileManager.default.fileExists(atPath: named.path, isDirectory: &isFolder)
+            let isPlugin = [SuggestionPluginFolder.entryPoint, SuggestionPluginFolder.configFile]
+                .contains { FileManager.default.fileExists(atPath: named.appending(path: $0).path) }
+            guard !exists || (isFolder.boolValue && !isPlugin) else {
+                throw Problem(description: "--plugins には、Plugin そのものではなく、Plugin を入れたフォルダを渡してください: \(named.path)")
+            }
+            return (SuggestionPluginFolder(url: named).load(), [])
+        }
         var listing = SuggestionPluginFolder(url: paths.suggestionPluginsDirectory).load()
-        guard FileManager.default.fileExists(atPath: paths.settingsFile.path) else { return (listing, []) }
-        let off = Set(try AutoNoteJSON.decoder().decode(Settings.self, from: Data(contentsOf: paths.settingsFile))
-            .disabledSuggestionPlugins)
+        guard let off = SuggestionSwitches.off(paths) else {
+            throw Problem(description: "\(SuggestionSwitches.name): \(SuggestionSwitches.unreadable)")
+        }
         let switchedOff = listing.plugins.map(\.id).filter(off.contains)
         listing.plugins.removeAll { off.contains($0.id) }
         return (listing, switchedOff)

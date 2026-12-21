@@ -25,6 +25,9 @@ enum DevSuggestCommand {
         let folder = o.plugins ?? paths.suggestionPluginsDirectory
         let (listing, switchedOff) = try DevSuggest.find(o, paths: paths)
         for id in switchedOff { DevCommands.printError("スイッチを切ってあるため動かしません: \(id)") }
+        for plugin in listing.plugins {
+            if let keys = SuggestionPresentation.unknownKeys(plugin) { DevCommands.printError("\(plugin.id): \(keys)") }
+        }
         if listing.plugins.isEmpty, switchedOff.isEmpty {
             DevCommands.printError("Plugin が見つかりません: \(folder.path)" + (listing.problem.map { "（\($0)）" } ?? ""))
         }

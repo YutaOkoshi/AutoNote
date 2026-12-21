@@ -7,7 +7,8 @@ import AutoNoteTestSupport
 /// Everything the scheduler reaches outside itself, scripted. A run takes no time unless its plugin is held.
 private final class PluginWorld: Sendable {
     struct State {
-        var settings = Settings()
+        var switchedOff: Set<String>? = []
+        var switchReads = 0
         var listing = SuggestionPluginListing()
         var meetingExists = true
         var replies: [String: SuggestionRun] = [:]
@@ -81,7 +82,7 @@ private struct Harness {
         let world = world
         world.change { $0.listing = SuggestionPluginListing(plugins: plugins) }
         scheduler = SuggestionScheduler(.init(
-            settings: { world[\.settings] },
+            switchedOff: { world.state.withLock { $0.switchReads += 1; return $0.switchedOff } },
             listing: { world[\.listing] },
             meeting: { id in world[\.meetingExists] ? .init(id: id, startedAt: Samples.start, language: .ja) : nil },
             run: { await world.run($0, $1) },
@@ -187,7 +188,7 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
         try await h.pass(60)
         #expect(h.runs().isEmpty)
         #expect(SuggestionPresentation.section(try await h.latest()) == nil)
-        #expect(h.world[\.logs].isEmpty && h.world[\.saved].isEmpty)
+        #expect(h.world[\.logs].isEmpty && h.world[\.saved].isEmpty && h.world[\.switchReads] == 0)
     }
 
     @Test func aPluginRunsOnNewWordsAndItsSuggestionsShow() async throws {
@@ -376,6 +377,24 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
         #expect(h.world[\.logs].count == 1)
     }
 
+    /// It may be off because it sends the meeting somewhere.
+    @Test func whileTheSwitchesAreNotKnownNothingRuns() async throws {
+        let h = await Harness([plugin()])
+        defer { h.end() }
+        h.world.change { $0.switchedOff = nil }
+        try await h.start()
+        try await h.say([one])
+        try await h.pass(20)
+        #expect(h.runs().isEmpty)
+        #expect(try await h.latest().warnings == [SuggestionWarning(name: "Plugin のスイッチ", message: SuggestionSwitches.unreadable)])
+        #expect(try await h.latest().receivers.isEmpty)
+        #expect(h.world[\.logs].count == 1)
+        h.world.change { $0.switchedOff = [] }
+        try await h.pass(2)
+        #expect(h.runs().count == 1)
+        #expect(try await h.latest().warnings.isEmpty)
+    }
+
     // MARK: - Added, removed, switched off
 
     @Test func aPluginAddedWhileRecordingGetsEverythingSaidSoFar() async throws {
@@ -403,7 +422,7 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
         try await h.pass(2)
         #expect(try await h.latest().warnings.count == 1)
         let before = h.runs().count
-        h.world.change { if removes { $0.listing.plugins = [] } else { $0.settings.disabledSuggestionPlugins = ["a"] } }
+        h.world.change { if removes { $0.listing.plugins = [] } else { $0.switchedOff = ["a"] } }
         try await h.pass(10)
         #expect(h.runs().count == before)
         let update = try await h.latest()
@@ -420,10 +439,10 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
         try await h.start()
         try await h.say([one])
         try await h.pass(2)
-        h.world.change { $0.settings.disabledSuggestionPlugins = ["a"] }
+        h.world.change { $0.switchedOff = ["a"] }
         if backOn {
             try await h.pass(2)
-            h.world.change { $0.settings.disabledSuggestionPlugins = [] }
+            h.world.change { $0.switchedOff = [] }
             try await h.pass(2)
             #expect(h.runs().count == 1)   // still not two at once
         }
@@ -469,6 +488,8 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
         try await h.settle()
         #expect(h.runs().count == 1)
         #expect(await h.scheduler.confirmed(h.id) == [])   // the words are let go
+        await h.scheduler.confirm([one, two, three], in: h.id)   // the transcript settles its last words after the stop
+        #expect(await h.scheduler.confirmed(h.id) == [])
     }
 
     @Test func withoutALiveTranscriptItSaysItWaits() async throws {

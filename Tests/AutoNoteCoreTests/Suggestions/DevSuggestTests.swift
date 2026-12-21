@@ -78,6 +78,44 @@ import AutoNoteTestSupport
         #expect(FileManager.default.fileExists(atPath: paths.settingsFile.path))
     }
 
+    /// From inside, `plugin.json` would not count and the try would not be what a meeting does.
+    @Test func aPluginItselfIsNotTheFolderToName() throws {
+        let fx = try PluginsFixture()
+        defer { fx.remove() }
+        try fx.write("p/suggest", "#!/bin/sh\n")
+        try fx.write("q/plugin.json", "{}", mode: 0o644)
+        try fx.write("one.sh", "#!/bin/sh\n")
+        func find(_ path: String) throws -> Int {
+            try DevSuggest.find(DevSuggestArguments(live: fx.root, plugins: fx.root.appending(path: path)), paths: AppPaths(root: fx.root))
+                .listing.plugins.count
+        }
+        for path in ["plugins/p", "plugins/q", "plugins/one.sh"] {
+            #expect(throws: DevSuggest.Problem.self) { try find(path) }
+        }
+        #expect(try find("plugins") == 3 && find("missing") == 0)
+    }
+
+    /// The defaults say "all on"; they must not stand in for switches that are lost.
+    @Test func lostSwitchesAreNotAllOn() async throws {
+        let root = try TemporaryDirectory.make()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = AppPaths(root: root.appending(path: "data"))
+        #expect(SuggestionSwitches.off(paths) == [])   // nothing was ever saved
+        try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
+        #expect(SuggestionSwitches.off(paths) == [])
+        try Data(#"{"disabled_suggestion_plugins": ["a"]}"#.utf8).write(to: paths.settingsFile)
+        #expect(SuggestionSwitches.off(paths) == ["a"])
+        try Data("{".utf8).write(to: paths.settingsFile)
+        #expect(SuggestionSwitches.off(paths) == nil)
+
+        let store = SettingsStore(paths: paths)
+        #expect(try await store.load() == Settings())   // the broken file is moved aside
+        #expect(!FileManager.default.fileExists(atPath: paths.settingsFile.path))
+        #expect(SuggestionSwitches.off(paths) == nil)
+        _ = try await store.update { $0.disabledSuggestionPlugins = ["b"] }
+        #expect(SuggestionSwitches.off(paths) == ["b"])
+    }
+
     @Test func findingNothingIsNotASuccess() async {
         let line = await DevSuggest.run(SuggestionPluginListing(), input: suggestionInput(), runner: SuggestionPluginRunner()) { _ in }
         #expect(!line.succeeded)

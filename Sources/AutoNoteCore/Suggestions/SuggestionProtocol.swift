@@ -212,8 +212,10 @@ public struct SuggestionReply: Equatable, Sendable {
         }
         guard let object = root as? [String: Any] else { throw .unreadable("最上位がオブジェクトではありません") }
         if let version = object["protocol_version"], !(version is NSNull) {
-            guard let n = version as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
-                  n.doubleValue == Double(SuggestionProtocol.version) else { throw .unsupportedVersion("\(version)") }
+            guard let n = version as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() else {
+                throw .unreadable("protocol_version が数ではありません")
+            }
+            guard n.doubleValue == Double(SuggestionProtocol.version) else { throw .unsupportedVersion("\(n)") }
         }
         guard let list = object["suggestions"] as? [Any] else { throw .unreadable("suggestions の配列がありません") }
         var reply = SuggestionReply()

@@ -36,7 +36,8 @@ public struct SuggestionUpdate: Equatable, Sendable {
 /// folder and the settings are read again on every tick: a plugin can be added, removed or switched off while recording.
 public actor SuggestionScheduler: SuggestionPort {
     public struct Dependencies: Sendable {
-        public var settings: @Sendable () async -> Settings
+        /// The plugins switched off; nil when that is not known (then none runs).
+        public var switchedOff: @Sendable () async -> Set<String>?
         public var listing: @Sendable () async -> SuggestionPluginListing
         /// What the plugins are told about the meeting now; nil when it no longer exists.
         public var meeting: @Sendable (MeetingID) async -> SuggestionInput.Meeting?
@@ -48,7 +49,7 @@ public actor SuggestionScheduler: SuggestionPort {
         public var log: @Sendable (String) -> Void
         public var clock: any QueueClock
 
-        public init(settings: @Sendable @escaping () async -> Settings,
+        public init(switchedOff: @Sendable @escaping () async -> Set<String>?,
                     listing: @Sendable @escaping () async -> SuggestionPluginListing,
                     meeting: @Sendable @escaping (MeetingID) async -> SuggestionInput.Meeting?,
                     run: @Sendable @escaping (SuggestionPlugin, SuggestionInput) async -> SuggestionRun,
@@ -56,7 +57,7 @@ public actor SuggestionScheduler: SuggestionPort {
                     keepFailedOutput: @Sendable @escaping (MeetingID, String, SuggestionRun) async -> Void,
                     log: @Sendable @escaping (String) -> Void,
                     clock: any QueueClock) {
-            self.settings = settings; self.listing = listing; self.meeting = meeting; self.run = run
+            self.switchedOff = switchedOff; self.listing = listing; self.meeting = meeting; self.run = run
             self.save = save; self.keepFailedOutput = keepFailedOutput; self.log = log; self.clock = clock
         }
     }
@@ -88,7 +89,8 @@ public actor SuggestionScheduler: SuggestionPort {
         var saving = false
         /// As of the last tick.
         var active: [SuggestionPlugin] = []
-        var folderProblem: String?
+        /// Why no plugin at all runs now.
+        var blocked: SuggestionWarning?
         /// The current sleep, cancelled to end the session at once.
         var sleeper: Task<Void, Never>?
         var sleepingUntil: Date?
@@ -183,7 +185,10 @@ public actor SuggestionScheduler: SuggestionPort {
         }
     }
 
-    private func confirm(_ list: [Utterance], in id: MeetingID) { sessions[id]?.confirmed = list }
+    /// The words that settle after the stop are for no run: kept, they would stay until the app quits.
+    func confirm(_ list: [Utterance], in id: MeetingID) {
+        if sessions[id]?.stopped == false { sessions[id]?.confirmed = list }
+    }
 
     private func drive(_ id: MeetingID) async {
         while sessions[id]?.stopped == false, !work.isCancelled {
@@ -209,16 +214,20 @@ public actor SuggestionScheduler: SuggestionPort {
     }
 
     private func tick(_ id: MeetingID) async {
-        let off = Set(await deps.settings().disabledSuggestionPlugins)
         let listing = await deps.listing()
+        // Without a plugin the settings are not even read.
+        let known = listing.plugins.isEmpty ? [] : await deps.switchedOff()
+        let off = known ?? []
         guard sessions[id]?.stopped == false else { return }
         let on = listing.plugins.filter { !off.contains($0.id) }
         drop(id, except: on)
         for plugin in on { note(plugin.problem, of: plugin, in: id) }
-        if let problem = listing.problem, problem != sessions[id]?.folderProblem { log(id, "plugins folder", "not used: \(problem)") }
-        sessions[id]?.folderProblem = listing.problem
+        let blocked = listing.problem.map { SuggestionWarning(name: Self.folderName, message: $0) }
+            ?? (known == nil ? SuggestionWarning(name: SuggestionSwitches.name, message: SuggestionSwitches.unreadable) : nil)
+        if let blocked, blocked != sessions[id]?.blocked { log(id, blocked.name, "nothing runs: \(blocked.message)") }
+        sessions[id]?.blocked = blocked
         sessions[id]?.active = on
-        let due = listing.runnable.filter { !off.contains($0.id) && isDue($0, in: id) }
+        let due = blocked != nil ? [] : listing.runnable.filter { !off.contains($0.id) && isDue($0, in: id) }
         if !due.isEmpty, let meeting = await deps.meeting(id) {
             // Paused or stopped while the meeting was read: `isDue` is asked again.
             for plugin in due where isDue(plugin, in: id) { start(plugin, meeting, in: id) }
@@ -267,7 +276,7 @@ public actor SuggestionScheduler: SuggestionPort {
     private func finish(_ plugin: SuggestionPlugin, _ generation: Int, _ input: SuggestionInput, _ run: SuggestionRun,
                         in id: MeetingID) async {
         // Asked again: after a stop no tick notices a switch, and a tick may be up to 2 seconds away.
-        let off = await deps.settings().disabledSuggestionPlugins.contains(plugin.id)
+        let off = await deps.switchedOff()?.contains(plugin.id) ?? false
         let gone = !(await deps.listing().plugins.contains { $0.id == plugin.id })
         sessions[id]?.plugins[plugin.id]?.running = false
         defer { tidy(id) }
@@ -318,15 +327,15 @@ public actor SuggestionScheduler: SuggestionPort {
     /// Only when something on the screen changes.
     private func emit(_ id: MeetingID) {
         guard let s = sessions[id] else { return }
-        var warnings = s.folderProblem.map { [SuggestionWarning(name: Self.folderName, message: $0)] } ?? []
-        if s.folderProblem == nil {
+        var warnings = s.blocked.map { [$0] } ?? []
+        if s.blocked == nil {
             warnings += s.active.compactMap { plugin in
                 (plugin.problem ?? s.plugins[plugin.id]?.warning).map { SuggestionWarning(name: plugin.name, message: $0) }
             }
         }
         let update = SuggestionUpdate(
             meetingID: id, suggestions: s.list.items, warnings: warnings,
-            receivers: s.folderProblem == nil ? s.active.filter { $0.problem == nil }.map(\.name) : [],
+            receivers: s.blocked == nil ? s.active.filter { $0.problem == nil }.map(\.name) : [],
             transcriptStarted: s.transcriptStarted, hasReply: s.plugins.values.contains(where: \.hasReply))
         guard update != latestUpdates[id] else { return }
         latestUpdates[id] = update

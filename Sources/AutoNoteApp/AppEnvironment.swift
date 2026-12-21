@@ -216,7 +216,7 @@ final class AppEnvironment {
         let pluginRunner = SuggestionPluginRunner()
         let pluginFolder = SuggestionPluginFolder(url: paths.suggestionPluginsDirectory)
         let suggestions = SuggestionScheduler(.init(
-            settings: { (try? await settings.load()) ?? AutoNoteCore.Settings() },
+            switchedOff: { SuggestionSwitches.off(paths) },
             listing: { pluginFolder.load() },
             meeting: { id in
                 (try? await manifests.load(id)).map { .init(id: id, startedAt: $0.startedAt, language: $0.language) }

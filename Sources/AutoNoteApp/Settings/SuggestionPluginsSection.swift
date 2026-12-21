@@ -9,6 +9,7 @@ struct SuggestionPluginsSection: View {
 
     @State private var listing = SuggestionPluginListing()
     @State private var disabled: Set<String> = []
+    @State private var switchesKnown = true
     @State private var message: String?
 
     private var folder: URL { paths.suggestionPluginsDirectory }
@@ -16,6 +17,7 @@ struct SuggestionPluginsSection: View {
     var body: some View {
         Section {
             if let problem = listing.problem { problemText(problem) }
+            if !switchesKnown, !listing.plugins.isEmpty { problemText(SuggestionSwitches.unreadable) }
             if listing.plugins.isEmpty { Text(SuggestionPresentation.noPlugins).foregroundStyle(.secondary) }
             ForEach(listing.plugins) { plugin in
                 Toggle(isOn: Binding(get: { !disabled.contains(plugin.id) }, set: { set(plugin.id, on: $0) })) {
@@ -53,6 +55,7 @@ struct SuggestionPluginsSection: View {
 
     private func reload() async {
         listing = SuggestionPluginFolder(url: folder).load()
+        switchesKnown = SuggestionSwitches.off(paths) != nil
         if let s = try? await settings.load() { disabled = Set(s.disabledSuggestionPlugins) }
     }
 
@@ -65,6 +68,7 @@ struct SuggestionPluginsSection: View {
                     if !on { s.disabledSuggestionPlugins.append(id) }
                 }
                 disabled = Set(new.disabledSuggestionPlugins)
+                switchesKnown = true
                 message = nil
             } catch {
                 message = SettingsSaving.message(error)
