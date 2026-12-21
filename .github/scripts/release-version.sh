@@ -24,7 +24,12 @@ status=0
 git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null || status=$?
 case "${status}" in
     0) release=false; echo "タグ ${tag} は既にある。リリースしない" >&2 ;;
-    2) release=true;  echo "タグ ${tag} が無い。リリースする" >&2 ;;
+    2)
+        # この版の説明が無いまま公開しない
+        "$(dirname "$0")/check-release-notes.sh" "${version}"
+        release=true
+        echo "タグ ${tag} が無い。リリースする" >&2
+        ;;
     *) echo "::error::git ls-remote が失敗した（exit ${status}）" >&2; exit "${status}" ;;
 esac
 

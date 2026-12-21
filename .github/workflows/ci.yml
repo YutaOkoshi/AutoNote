@@ -31,6 +31,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # 版を上げて .github/release-notes.md の節を足し忘れたら、マージの前に気づけるように
+      - name: Check the release notes of this version
+        run: .github/scripts/check-release-notes.sh "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist)"
+
       - uses: ./.github/actions/prepare
 
       - name: Build
