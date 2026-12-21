@@ -207,11 +207,12 @@ AutoNote が作るのは**口と足し方と表示**まで。何を提案する�
 |---|---|
 | `SuggestionPluginFolder` | 置き場所を読み、Plugin の一覧（動かせない理由つき）と、Plugin とみなさなかった項目を返す。何も動かさない |
 | `SuggestionInput` / `SuggestionReply` | 標準入力の JSON を作り、標準出力の JSON を読む |
-| `SuggestionPluginRunner` | Plugin を 1 回動かし、提案か失敗を返す。失敗の出力を残す |
+| `SuggestionPluginRunner` | Plugin を 1 回動かし、提案か失敗と、書かれた出力を返す |
+| `SuggestionStore` | 会議の提案と、失敗した回の出力を `transcripts/<会議 ID>/` に残す |
 | `SuggestionScheduler`（actor） | 会議ごとに、いつどれを呼ぶかを決め、結果をためて画面へ流す。`LiveSummaryScheduler` と同じ口（確定した発話の流れ）につなぐ |
 | `LiveSummaryPresentation` | 節と文言を組み立てる |
 
-録音の経路は、確定した発話の流れに読み手が 1 つ増えるだけで、最新の 1 つだけを持つ流れ（`bufferingNewest(1)`）なので、読み手が遅くても待たされない。プロセスを待って止める処理は `AutomationRunner` から切り出して共用する（Automations の動きは変えない）。
+録音の経路は、確定した発話の流れに読み手が 1 つ増えるだけで、最新の 1 つだけを持つ流れ（`bufferingNewest(1)`）なので、読み手が遅くても待たされない。プロセスの起動は Automations と同じ `ProcessGroupSpawner` を使い、出力をパイプで受けて待つ所は `CapturedProcess` として別に作る（Automations には手を入れない）。
 
 ## 確かめ方
 

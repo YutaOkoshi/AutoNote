@@ -27,7 +27,7 @@ public struct AutomationsFile: Sendable {
         var warnings = parsed.broken.map { "entries[\($0.index)]: \($0.reason)" }
         var items = parsed.items
         var disabled = false
-        if !hasSafePermissions() {
+        if !OwnerOnlyWritable.check(url) {
             disabled = true
             warnings.insert(Self.permissionWarning, at: 0)
             for i in items.indices {
@@ -84,12 +84,6 @@ public struct AutomationsFile: Sendable {
         _ = try Self.parse(data)
         try writeAtomically(data)
         return load()
-    }
-
-    private func hasSafePermissions() -> Bool {
-        var st = stat()
-        guard stat(url.path, &st) == 0 else { return false }
-        return st.st_mode & (S_IWGRP | S_IWOTH) == 0 && st.st_uid == getuid()
     }
 
     private struct Parsed {

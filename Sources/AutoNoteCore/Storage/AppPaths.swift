@@ -38,6 +38,11 @@ public struct AppPaths: Sendable, Equatable {
     public var portableMirrorDirectory: URL { root.appending(path: "portable-mirror", directoryHint: .isDirectory) }
     public var vaultStateDirectory: URL { root.appending(path: "vault-state", directoryHint: .isDirectory) }
     public var modelsDirectory: URL { root.appending(path: "models", directoryHint: .isDirectory) }
+    /// What the person puts here suggests things while recording (`SuggestionPluginFolder`). AutoNote never makes it by
+    /// itself: only 「フォルダを開く」 in the settings does.
+    public var suggestionPluginsDirectory: URL { root.appending(path: "plugins/suggestions", directoryHint: .isDirectory) }
+    /// One line per failed run of a suggestion plugin (`DiagnosticsLogFile`).
+    public var suggestionsLogFile: URL { root.appending(path: "logs/suggestions.log") }
     public var socketFile: URL { root.appending(path: "autonote.sock") }
     /// The questions written before a recording starts (moved into the meeting's `questions.json` on start).
     public var pendingQuestionsFile: URL { root.appending(path: "pending-questions.json") }
@@ -60,6 +65,13 @@ public struct AppPaths: Sendable, Equatable {
     public func liveSummaryFile(_ id: MeetingID) -> URL { transcriptsDirectory(id).appending(path: "live-summary.json") }
     /// The person's questions for the meeting, next to `live-summary.json` (a separate file so neither write undoes the other).
     public func questionsFile(_ id: MeetingID) -> URL { transcriptsDirectory(id).appending(path: "questions.json") }
+    /// What the suggestion plugins said during the meeting (`SuggestionList`).
+    public func suggestionsFile(_ id: MeetingID) -> URL { transcriptsDirectory(id).appending(path: "suggestions.json") }
+    /// What the plugin's last failed run in the meeting wrote.
+    public func suggestionFailureDirectory(_ id: MeetingID, plugin: String) -> URL {
+        transcriptsDirectory(id).appending(path: "suggestion-failures", directoryHint: .isDirectory)
+            .appending(path: plugin, directoryHint: .isDirectory)
+    }
     public func vaultStateFile(_ id: MeetingID) -> URL { vaultStateDirectory.appending(path: "\(id.rawValue).json") }
 
     public func createBaseDirectories() throws {
