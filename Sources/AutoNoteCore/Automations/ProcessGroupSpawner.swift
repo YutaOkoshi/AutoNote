@@ -14,6 +14,15 @@ public struct SpawnError: Error, Equatable, CustomStringConvertible {
 public enum ProcessGroupSpawner {
     public static func spawn(arguments: [String], environment: [String: String], stdin: Data,
                              stdoutFile: URL, stderrFile: URL) throws -> pid_t {
+        try spawn(arguments: arguments, environment: environment, stdin: stdin) { actions in
+            posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, stdoutFile.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+            posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, stderrFile.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        }
+    }
+
+    /// `addStreams` gives the child its file descriptors other than the standard input.
+    static func spawn(arguments: [String], environment: [String: String], stdin: Data,
+                      addStreams: (inout posix_spawn_file_actions_t?) -> Void) throws -> pid_t {
         precondition(!arguments.isEmpty, "arguments[0] is the executable path")
         var fds: [Int32] = [-1, -1]
         guard pipe(&fds) == 0 else { throw SpawnError(call: "pipe", code: errno) }
@@ -28,13 +37,12 @@ public enum ProcessGroupSpawner {
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_adddup2(&actions, readFD, STDIN_FILENO)
-        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, stdoutFile.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, stderrFile.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        addStreams(&actions)
 
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
-        // CLOEXEC_DEFAULT: the child gets only fds 0-2. SETSIGDEF/SETSIGMASK: the shell starts with default
+        // CLOEXEC_DEFAULT: the child gets only fds 0-2 and what `addStreams` adds. SETSIGDEF/SETSIGMASK: the shell starts with default
         // signal handling even if the app ignores or blocks some signals.
         let flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK
         posix_spawnattr_setflags(&attr, Int16(flags))

@@ -300,6 +300,7 @@ struct MinutesMissingView: View {
     @State private var transcript: [LiveLine] = []
     /// The stored live summary, kept read-only after the stop.
     @State private var stored: LiveSummaryState?
+    @State private var storedSuggestions: [Suggestion] = []
     @State private var translation = MeetingTranslation.empty
 
     var body: some View {
@@ -307,6 +308,7 @@ struct MinutesMissingView: View {
         VStack(spacing: 0) {
             FailureBand(env: env, model: model, shell: shell, row: row, item: queueItem)
             StoredLiveSummary(model: model, id: MeetingID(rawValue: row.id), stored: stored,
+                              storedSuggestions: storedSuggestions,
                               translation: translation.liveSummary)
             if transcript.isEmpty {
                 ContentUnavailableView("確定版の文字起こしはありません", systemImage: "text.alignleft")
@@ -335,10 +337,13 @@ struct MinutesMissingView: View {
             let id = MeetingID(rawValue: row.id)
             // Clear the previous row's card first; a slow read for that row must not land after a switch.
             stored = nil
+            storedSuggestions = []
             await model.loadQuestions(.meeting(id))
             let summary = try? await env.ports.meetings.liveSummary(id)
+            let suggestions = (try? await env.ports.meetings.suggestions(id)) ?? []
             guard !Task.isCancelled else { return }
             stored = summary
+            storedSuggestions = suggestions
             let t = try? await env.ports.meetings.transcript(id, kind: .final)
             transcript = LiveTranscriptView.lines(t?.utterances ?? [])
         }

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// While recording: stop, pause / resume, mute / unmute the microphone, bookmark, the language, then the transcript (left) and the live summary
 /// (right). With summaries on, the summary pane shows from the start; too narrow for two columns, it sits above
-/// the transcript. With summaries off, only the questions show, small, above the transcript.
+/// the transcript. With summaries off, only the questions show, small, above the transcript; with a suggestion plugin
+/// they share the side pane with 「提案」.
 struct RecordingDetailView: View {
     let model: AppModel
     @State private var width: Double = 0
@@ -54,29 +55,19 @@ struct RecordingDetailView: View {
         let id = model.recorder.meetingID
         let update = id.flatMap(model.liveSummary(for:))
         let questions = id.map { model.questions(.meeting($0)) } ?? []
+        let suggestions = SuggestionPresentation.section(id.flatMap(model.suggestions(for:)))
         switch LiveSummaryPresentation.recordingMode(liveSummaryEnabled: model.liveSummaryEnabled,
-                                                     hasResult: update?.state != nil) {
+                                                     hasResult: update?.state != nil, hasSuggestions: suggestions != nil) {
         case .sidePane:
-            let content = LiveSummaryPresentation.pane(
+            withSidePane(LiveSummaryPresentation.pane(
                 state: update?.state, status: update?.status ?? .active, updated: model.liveSummaryUpdatedText,
                 questions: questions,
                 translation: TranslationPresentation.summaryTranslation(model.liveSummaryTranslation,
-                                                                        shown: model.translationShown))
-            switch LiveSummaryLayout.arrangement(width: width) {
-            case .sideBySide(let paneWidth):
-                HStack(spacing: 0) {
-                    transcriptPane
-                    Divider()
-                    LiveSummaryPane(content: content, onEdit: edit(id))
-                        .frame(width: paneWidth)
-                }
-            case .stacked:
-                VStack(spacing: 0) {
-                    LiveSummaryPane(content: content, onEdit: edit(id))
-                        .frame(maxHeight: LiveSummaryLayout.stackedMaxHeight)
-                    Divider()
-                    transcriptPane
-                }
+                                                                        shown: model.translationShown),
+                suggestions: suggestions), id)
+        case .suggestionsPane:
+            if let suggestions {
+                withSidePane(LiveSummaryPresentation.suggestionsPane(suggestions, questions: questions), id)
             }
         case .questionsOnly:
             VStack(spacing: 0) {
@@ -90,6 +81,26 @@ struct RecordingDetailView: View {
                     }
                     Divider()
                 }
+                transcriptPane
+            }
+        }
+    }
+
+    /// The transcript and the pane: side by side, or the pane above it in a narrow window.
+    @ViewBuilder private func withSidePane(_ content: LiveSummaryPaneContent, _ id: MeetingID?) -> some View {
+        switch LiveSummaryLayout.arrangement(width: width) {
+        case .sideBySide(let paneWidth):
+            HStack(spacing: 0) {
+                transcriptPane
+                Divider()
+                LiveSummaryPane(content: content, onEdit: edit(id))
+                    .frame(width: paneWidth)
+            }
+        case .stacked:
+            VStack(spacing: 0) {
+                LiveSummaryPane(content: content, onEdit: edit(id))
+                    .frame(maxHeight: LiveSummaryLayout.stackedMaxHeight)
+                Divider()
                 transcriptPane
             }
         }

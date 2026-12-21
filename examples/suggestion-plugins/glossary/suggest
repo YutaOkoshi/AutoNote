@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""AutoNote の「提案」Plugin の見本。
+
+glossary.tsv にある用語が会議に出たら、その説明を返す。使うのは python3 の標準ライブラリだけで、通信しない。
+標準入力と標準出力の形: docs/guide/suggestion-plugins.md
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+GLOSSARY = Path(__file__).resolve().parent / "glossary.tsv"
+
+
+def read_glossary(path):
+    """1 行 1 語。タブ区切りで、用語（別の書き方は | で区切る）、説明、リンク（省ける）。# で始まる行は読まない。"""
+    entries = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        cells = [cell.strip() for cell in line.split("\t")]
+        names = [name.strip() for name in cells[0].split("|") if name.strip()]
+        if len(cells) < 2 or not names:
+            sys.exit(f"{path.name} の {number} 行目を読めません（用語と説明をタブで区切ってください）")
+        entries.append({"names": names, "meaning": cells[1], "url": cells[2] if len(cells) > 2 else ""})
+    return entries
+
+
+def appears(name, text):
+    """英数字の用語は前後が英数字でないときだけ（「SLA」は「SLACK」に当たらない）。大文字と小文字は区別しない。"""
+    before = r"(?<![A-Za-z0-9])" if name[0].isascii() and name[0].isalnum() else ""
+    after = r"(?![A-Za-z0-9])" if name[-1].isascii() and name[-1].isalnum() else ""
+    return re.search(before + re.escape(name) + after, text, re.IGNORECASE) is not None
+
+
+def main():
+    meeting = json.load(sys.stdin)
+    texts = [u["text"] for u in meeting["utterances"] if u["is_new"]]
+    summary = meeting["summary"]
+    if summary and summary["topic"]:
+        texts.append(summary["topic"])
+
+    suggestions = []
+    for entry in read_glossary(GLOSSARY):
+        if not any(appears(name, text) for name in entry["names"] for text in texts):
+            continue
+        suggestion = {
+            # 同じ id で中身も同じなら、何度返しても画面では 1 件のまま動かない。
+            "id": entry["names"][0],
+            "title": f"{entry['names'][0]} とは",
+            "body": entry["meaning"],
+            # 見つかった書き方ではなく見出しを入れる。書き方が変わるたびに提案が一番上へ動かないように。
+            "term": entry["names"][0],
+        }
+        if entry["url"]:
+            suggestion["links"] = [{"title": "詳しく", "url": entry["url"]}]
+        suggestions.append(suggestion)
+
+    json.dump({"protocol_version": 1, "suggestions": suggestions}, sys.stdout, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -64,6 +64,8 @@
 - 定義の検証メッセージ: 「同じ名前の Automation があります」「コマンドを入れてください」「タイムアウトは 1〜86400 秒にしてください」「名前を入れてください」
 - 見本: 会議ファイルを議事録と文字起こしに分けて共有の git リポジトリ（と、git を使わない人向けの同期フォルダ）に載せるスクリプトが [`examples/automations/share-to-repo/`](../../examples/automations/share-to-repo/README.md) にある（AutoNote の外で動かす。この版は載せたい会議を 1 件ずつ手で渡す形で、Automations にそのまま登録するものではない）
 
+会議中に呼ばれて画面に「提案」を返すスクリプトは、Automations ではなく Plugin として置く（[作り方](suggestion-plugins.md)）。
+
 ## ショートカット
 
 既定は ⌃⌥B（ブックマーク）、⌃⌥R（録音の開始・停止）、⌃⌥P（一時停止・再開）、⌃⌥M（マイクのミュート・解除。0.8.4 で加わった。更新すると、設定を変えていなくてもこのキーが AutoNote に割り当たる。すでに別の操作に ⌃⌥M を割り当てていた場合は、どちらかを変える）。設定 › ショートカット で別のキーに変えられる（割り当てを無しにはできない）。グローバルホットキーなので、アクセシビリティの許可は要らない。
@@ -129,6 +131,7 @@
 - `final_engine` / `final_model`: 確定版のエンジンとモデル。`final_engine` に書けるのは `whisper` だけ。`final_model` は `final_engine` を書いたときだけ読まれ、名前は `live_model` と同じ（書かないと `large-v3-turbo`）。設定 › 文字起こし ›「確定版」の「エンジン」と同じ
 - `live_summary_model`: リアルタイム要約に使う Claude のモデル名（既定 `haiku`）。設定 › 一般 ›「リアルタイム要約」の「モデル」と同じ
 - `final_threads`: 確定版の whisper が使う CPU のスレッド数（整数、1〜8。範囲外は端に丸める）。書かない（または `null`）と自動で、物理コア数 − 1（上限 4、下限 1）になり、他の作業のために 1 コア空ける。設定 › 文字起こし ›「確定版」の「文字起こしに使う CPU」と同じ。変えると次のジョブから効く（キューを組み直す）。ライブの whisper は常に 2 スレッドで、この値に関係しない
+- `disabled_suggestion_plugins`: 止めてある「提案」の Plugin の項目名（文字列の配列。既定 `[]`）。設定 › Automations ›「提案の Plugin」のスイッチと同じ（スイッチなら、録音中に変えても数秒で効く）。`settings.json` を読めないときは、どれを切ってあるか分からないため、Plugin をどれも動かさない
 - `claude_args`: AutoNote が `claude` を起動するとき（議事録の作成、リアルタイム要約）に、AutoNote 自身の引数の後ろに付ける追加の引数（文字列の配列。既定 `[]`）。ただしログインの確認（`claude auth status --json`）には付けない（`auth` が受け付けない引数でログインしていない扱いになるのを避けるため。環境変数 `claude_env` は付ける）。配列の 1 要素が 1 つの引数で、空白を含んでも分けない。AutoNote の引数（`-p` など）と重なっても手を加えない。設定 › 一般 ›「Claude の起動」の「引数」と同じ
 - `claude_env`: 議事録の作成、リアルタイム要約、ログインの確認の 3 つの起動で `claude` に渡す環境変数（名前 → 値のオブジェクト。既定 `{}`）。AutoNote が組み立てる環境（`claude` のフォルダとシステムのフォルダを前に足した `PATH` を含む）より優先し、`PATH` を書けばその値をそのまま使う。名前は英字・数字・`_` だけで数字で始めない（`^[A-Za-z_][A-Za-z0-9_]*$`）。設定画面ではそれ以外の名前は保存できず、手で書いた不正な名前は読み込み時に無視する。例: 別の設定フォルダの Claude Code を使うなら `"claude_env": {"CLAUDE_CONFIG_DIR": "/Users/<あなた>/.claude-work"}`。設定 › 一般 ›「Claude の起動」の「環境変数」と同じ
 
@@ -164,7 +167,7 @@ zip にできなかったときは同じ名前のフォルダが選ばれるの�
 
 集めている間も録音は続き、設定は何も変わらない。スレッドの様子を取る 5 秒ほどのあいだ、AutoNote と Zoom は 10 ミリ秒ごとにごく短く止められる。
 
-**AutoNote のメニューが開かない・`autonote diagnose` が終わらないとき**（AutoNote もいっしょに止まっているとき）は、AutoNote を終了する前に、ターミナルで次の 2 行を打つ（Zoom 以外のアプリなら `zoom.us` をそのアプリの名前に変える）。デスクトップにできる 2 つのファイルと、`~/Library/Application Support/AutoNote/logs/` の中の `audio.log`・`audio.log.1` の 2 つだけを開発者に渡す。**`logs` フォルダごとは渡さない**（Automation が出した文字が `automations/` に入っていて、会議の中身を含みうる）。そのあとで AutoNote を強制終了する。
+**AutoNote のメニューが開かない・`autonote diagnose` が終わらないとき**（AutoNote もいっしょに止まっているとき）は、AutoNote を終了する前に、ターミナルで次の 2 行を打つ（Zoom 以外のアプリなら `zoom.us` をそのアプリの名前に変える）。デスクトップにできる 2 つのファイルと、`~/Library/Application Support/AutoNote/logs/` の中の `audio.log`・`audio.log.1` の 2 つだけを開発者に渡す。**`logs` フォルダごとは渡さない**（Automation が出した文字が `automations/` に、「提案」の Plugin の名前と失敗の種類が `suggestions.log` に入っていて、会議の中身や使っている道具が分かりうる）。そのあとで AutoNote を強制終了する。
 
 ```sh
 sample AutoNoteApp 5 10 -file ~/Desktop/sample-autonote.txt
@@ -322,3 +325,7 @@ live claude -p failed: failed (exit 1): There's an issue with the selected model
 - `no error text (stdout … bytes, …; stderr … bytes)` は `claude` が何も言わずに終わったとき（理由は分からない。出力の大きさだけが出る）
 - `live claude -p did not run: …` は、録音の途中で `claude` を起動できなくなったとき（設定 › 一般 の「コマンド」を確かめる）
 - ここに無い行や、直し方が分からない行は、その 1 行をそのまま issue に貼る（会議の内容と `claude_env` の値は入っていない）
+
+### 「提案」の Plugin が失敗した理由
+
+`~/Library/Application Support/AutoNote/logs/suggestions.log` に、時刻・会議 ID・Plugin・失敗の種類が 1 行ずつ残る（設定 › Automations の「ログを表示」）。直し方は [「提案」の Plugin の作り方](suggestion-plugins.md#動かないとき) を参照。

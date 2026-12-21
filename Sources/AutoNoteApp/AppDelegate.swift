@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var tasks: [Task<Void, Never>] = []
     /// The live summary scheduler's `run` (also in `tasks`); cancelled on quit so no new claude call starts.
     private var liveSummaryTask: Task<Void, Never>?
+    /// The suggestion plugins' scheduler; cancelled on quit, which kills the plugins running.
+    private var suggestionsTask: Task<Void, Never>?
     /// The translation (live and post-recording); cancelled on quit, then the runtime is unloaded (spec 10).
     private var translationTask: Task<Void, Never>?
 
@@ -87,6 +89,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let liveSummaryTask = Task { await env.runLiveSummary() }
         self.liveSummaryTask = liveSummaryTask
         tasks.append(liveSummaryTask)
+        let suggestionsTask = Task { await env.runSuggestions() }
+        self.suggestionsTask = suggestionsTask
+        tasks.append(suggestionsTask)
         let translationTask = Task { await env.runTranslation() }
         self.translationTask = translationTask
         tasks.append(translationTask)
@@ -309,6 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // First: the quit is certain now, so an update's helper may start (it waits for this process to exit).
         env?.updater.launchPendingHelper()
         liveSummaryTask?.cancel()
+        suggestionsTask?.cancel()   // the plugins running are killed before this returns
         translationTask?.cancel()
         // The translation model's Metal resources must be freed before exit (research note §2.2: an assert
         // otherwise); jobs are cancelled first, then the runtime unloads.

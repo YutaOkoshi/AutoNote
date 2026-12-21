@@ -321,6 +321,10 @@ public struct MeetingsAdapter: MeetingsPort {
         try wrappingSync { try LiveSummaryStore(paths: paths).load(id) }
     }
 
+    public func suggestions(_ id: MeetingID) async throws -> [Suggestion] {
+        try wrappingSync { try SuggestionStore(paths: paths).load(id).items }
+    }
+
     /// `minutes.json` → manifest title → Vault file, in that order. When the Vault file was edited outside,
     /// `minutes.json` keeps the new minutes and the Vault is left alone until the next save or regeneration.
     public func saveMinutes(_ id: MeetingID, _ m: MinutesOutput, renameFile: Bool, overwrite: Bool) async throws -> SaveMinutesOutcome {

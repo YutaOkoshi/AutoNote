@@ -6,6 +6,9 @@ public actor SettingsStore {
     public private(set) var lastSetAside: URL?
     private let diagnostics: SettingsDiagnostics
 
+    /// Followed by the time.
+    static let asidePrefix = "settings.json.corrupt-"
+
     public init(paths: AppPaths, timeZone: TimeZone = .current, diagnostics: SettingsDiagnostics = .shared) {
         self.paths = paths
         self.timeZone = timeZone
@@ -26,7 +29,7 @@ public actor SettingsStore {
             return try decoder.decode(Settings.self, from: data)
         } catch {
             let aside = file.deletingLastPathComponent()
-                .appending(path: "settings.json.corrupt-\(timestamp(Date()))")
+                .appending(path: Self.asidePrefix + timestamp(Date()))
             try FileManager.default.moveItem(at: file, to: aside)
             lastSetAside = aside
             diagnostics.report(SettingsDiagnostics.fileSetAside(error, aside: aside.lastPathComponent))
