@@ -17,7 +17,7 @@
 ユーザーが「実装して」と言ったら、次の 1〜8 までが 1 つの作業で、全部を確認なしで進めてよい。途中で「マージしますか」「入れ替えますか」と聞かない（ユーザーが「まだ実装しないで」「マージしないで」と言ったときはそれに従う）。
 
 1. 実装（TDD）→ `swift test` → `scripts/e2e-check.sh`
-2. 利用者に見える変更なら、同じ PR で版を上げる（機能は minor、修正だけなら patch）。3 か所をそろえる: `Resources/Info.plist` の `CFBundleShortVersionString` と `CFBundleVersion`（+1）、`Sources/AutoNoteCore/AutoNoteVersion.swift`。docs・eval だけの変更は版を上げない
+2. 利用者に見える変更なら、同じ PR で版を上げる（機能は minor、修正だけなら patch）。3 か所をそろえる: `Resources/Info.plist` の `CFBundleShortVersionString` と `CFBundleVersion`（+1）、`Sources/AutoNoteCore/AutoNoteVersion.swift`。あわせて `.github/release-notes.md` の最初に「## <版> の変更」の節を、利用者が読む文で足す（Release の本文になる。無いと CI が落ちる）。docs・eval だけの変更は版を上げない
 3. ブランチを push して PR を作る（コミットは英語の Conventional Commits）
 4. 文脈なしレビュー（グローバル CLAUDE.md の既定）の指摘を直し、CI（`.github/workflows/ci.yml`）が緑になったら `gh pr merge <番号> --merge`
 5. main に入ると `release.yml` がタグ `v<版>` と GitHub Release（`AutoNote-<版>-macos-universal.zip`、「AutoNote Dev」で署名）を作る。`gh run watch <id> --exit-status --interval 30` で待ち、時間切れのテストで落ちたら `gh run rerun <id> --failed`

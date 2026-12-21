@@ -216,13 +216,14 @@ autonote dev translate <transcript.json> [--target auto|ja|en] [--model <gguf>] 
 
 ## バージョンの上げ方
 
-次の 3 か所を同じ版にそろえて main に push する。
+次の 3 か所を同じ版にそろえ、リリースノートに節を足して main に push する。
 
 - `Resources/Info.plist` の `CFBundleShortVersionString`（例 0.2.0 → 0.2.1）
 - `Resources/Info.plist` の `CFBundleVersion`（ビルド番号。1 つ上げる）
 - `Sources/AutoNoteCore/AutoNoteVersion.swift` の `AutoNoteVersion.current`（`autonote --version` が出す版）
+- `.github/release-notes.md` の最初の節に `## <版> の変更` を足す（前の版の節は残す）。Release の本文はこのファイルそのままなので、利用者が読む文で、できるようになったこと・変わる動き・気をつけることを書く
 
-`Info.plist` の `CFBundleShortVersionString` と `AutoNoteVersion.current` が違うと、release.yml（`.github/scripts/release-version.sh`）はリリースを作らずに止まる。`scripts/e2e-check.sh` の項目 5b も同じ食い違いを FAIL にする。
+`Info.plist` の `CFBundleShortVersionString` と `AutoNoteVersion.current` が違うと、release.yml（`.github/scripts/release-version.sh`）はリリースを作らずに止まる。`scripts/e2e-check.sh` の項目 5b も同じ食い違いを FAIL にする。リリースノートの最初の節がその版のものでない、または中身が無いとき（`.github/scripts/check-release-notes.sh`）も、PR の CI・release.yml・項目 5b が止まる。
 
 ## 手動で確認すること（利用者の手が要る）
 

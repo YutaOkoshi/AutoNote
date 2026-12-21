@@ -309,7 +309,7 @@ check_info_plist() {
 }
 
 check_bundle_version() {
-    CURRENT="5b. Info.plist の CFBundleShortVersionString と AutoNoteVersion.current"
+    CURRENT="5b. Info.plist の CFBundleShortVersionString と AutoNoteVersion.current、リリースノートの節"
     local plist="${APP}/Contents/Info.plist"
     [[ -f "${plist}" ]] || { skip "build/AutoNote.app が無い"; return; }
     local plist_v swift_v
@@ -317,7 +317,10 @@ check_bundle_version() {
     swift_v="$(sed -n 's/.*static let current = "\([^"]*\)".*/\1/p' Sources/AutoNoteCore/AutoNoteVersion.swift)"
     LAST_LOG=""
     [[ -n "${swift_v}" ]] || { fail "AutoNoteVersion.swift から版を読めない"; return; }
-    if [[ "${plist_v}" == "${swift_v}" ]]; then pass "${plist_v}"; else fail "Info.plist ${plist_v:-なし} ≠ AutoNoteVersion ${swift_v}"; fi
+    [[ "${plist_v}" == "${swift_v}" ]] || { fail "Info.plist ${plist_v:-なし} ≠ AutoNoteVersion ${swift_v}"; return; }
+    local notes
+    notes="$(.github/scripts/check-release-notes.sh "${swift_v}" 2>&1)" || { fail "${notes}"; return; }
+    pass "${plist_v}"
 }
 
 check_cli() {
