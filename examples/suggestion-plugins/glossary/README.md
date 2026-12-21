@@ -24,5 +24,7 @@ AutoNote の再起動は要りません。録音中なら数秒で見つかり�
 
 ## 直す
 
+置いた先（`~/Library/Application Support/AutoNote/plugins/suggestions/glossary/`）のファイルを直します。次に呼ばれた回から効きます。もう一度「足す」を打つと、直したものは上書きされます。
+
 - **用語を足す**: `glossary.tsv` に 1 行 1 語で書きます。列はタブで区切り、用語（別の書き方は `|` で区切る）・説明・リンク（省ける）の順です。
 - **名前と間隔を変える**: `plugin.json` の `name`・`interval_sec`・`timeout_sec` を変えます。

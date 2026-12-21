@@ -10,9 +10,9 @@
 2. `~/Library/Application Support/AutoNote/plugins/suggestions/` に置く（設定 › Automations ›「提案の Plugin」の「フォルダを開く」で、無ければ作って開く）
 3. 録音を始める。録音中に置いても、数秒で見つかる（AutoNote の再起動は要らない）
 
-止めるときは同じ設定画面のスイッチを切り、外すときはファイルを別の場所へ動かします。どちらも、もう出ている提案は残ります。
+止めるときは同じ設定画面のスイッチを切り、外すときはファイルを別の場所へ動かします。どちらも、もう出ている提案は残ります。出した提案は議事録には入らず、`~/Library/Application Support/AutoNote/transcripts/<会議 ID>/suggestions.json` に残り、会議を削除すると一緒に消えます。
 
-いちばん小さい例です。`hello.sh` という名前で置くと、「提案」に 1 件出ます。
+いちばん小さい例です。`hello.sh` という名前で置き、録音中に何か話すと、「提案」に 1 件出ます。
 
 ```sh
 #!/bin/sh
@@ -40,6 +40,8 @@ plugins/suggestions/
 | `interval_sec` | 前の実行の開始から次の開始までの最短の秒数（0 以上） | 20 |
 | `timeout_sec` | 1 回の時間切れの秒数（1〜86400） | 30 |
 
+ほかのキー（打ち間違いも）は使われません。設定の一覧と `autonote dev suggest` で、使われないキーの名前が出ます。
+
 ## 受け取るもの（標準入力）
 
 ```json
@@ -64,7 +66,7 @@ plugins/suggestions/
   - `is_new`: true は、まだこの Plugin に渡していないか、渡した回が失敗した発話。一度でも成功した回に渡したものは false。録音中に置いた Plugin の初回は全部 true、要約だけが変わって呼ばれた回は全部 false
   - `start`・`end`: 録音の開始からの秒数。`end` は null のことがある
   - `speaker`: `me`（自分）/ `other`（相手）/ `unknown`
-- `summary`: リアルタイム要約の最新の結果。まだ無いときと、要約をオフにしているときは null。`topic`（いまの話題）も null のことがある。`side` は宿題を引き受けた側で、`me` / `other` / `unknown`
+- `summary`: リアルタイム要約の最新の結果。まだ無いとき（要約をオフのまま録音しているときを含む）は null。録音の途中でオフにすると、最後の結果が渡り続ける。`topic`（いまの話題）も null のことがある。`side` は宿題を引き受けた側で、`me` / `other` / `unknown`
 - `previous_suggestions`: この Plugin がこの会議で出した提案（新しい順）。`id` を付けなかったものは null
 - `meeting.language`: 録音画面の「言語」で、`ja` / `en` / `auto`
 - 後の版でキーが増えることがあります。知らないキーは無視してください
@@ -124,16 +126,23 @@ plugins/suggestions/
 
 ## 試す
 
-録音せずに動かせます。`live.json` は、録音した会議の `~/Library/Application Support/AutoNote/transcripts/<会議 ID>/` にあります。
+録音中でなくても動かせます。会議の代わりに渡すのは、発話を書いた `live.json` です。録音した会議のものが `~/Library/Application Support/AutoNote/transcripts/<会議 ID>/` にあり、無ければ次の 1 行をその名前で保存します。
+
+```json
+{"engine":"sample","language":"ja","utterances":[{"start":5,"end":9,"speaker":"other","text":"SLA は 99.9% です","is_final":true}]}
+```
+
+`live.json` のあるフォルダで打ちます。
 
 ```sh
 AN=/Applications/AutoNote.app/Contents/MacOS/autonote
 $AN dev suggest live.json                          # 置いてある Plugin のうち、スイッチを切っていないものを 1 回ずつ動かす
-$AN dev suggest live.json --plugins ./my-plugins   # 別のフォルダの中を全部動かす（1 つだけ試すとき）
+$AN dev suggest live.json --plugins ./my-plugins   # my-plugins の中にある Plugin を全部動かす
 $AN dev suggest live.json --print-input > in.json  # Plugin に渡す JSON だけを見る
 ./suggest < in.json                                # 自分のスクリプトだけを動かす
 ```
 
+- 1 つだけ試すときは、空のフォルダ（上の `my-plugins`）にその Plugin だけを入れて、フォルダのほうを渡します。Plugin のフォルダそのものは渡せません
 - 本物の Plugin が本当に動き、`live.json` の発話が全部渡ります。外部へ送る Plugin は、ここでも送ります
 - アプリと同じく、ターミナルだけで効く `PATH` や環境変数は渡しません（`.zprofile` は読みます）。最後の `./suggest < in.json` はターミナルの環境で動くので、これだけでは `PATH` の間違いに気づけません
 - 結果は JSON 1 行で出ます。Plugin が標準エラーに書いたものは、そのまま標準エラーに出ます。1 つも見つからない・失敗した Plugin があると終了コード 1 です
@@ -142,11 +151,16 @@ $AN dev suggest live.json --print-input > in.json  # Plugin に渡す JSON だ�
 
 ## 動かないとき
 
-見つかった Plugin が失敗すると、録音中の画面の「提案」に ⚠ が出ます。何も出ないときは、Plugin として見つかっていません（表の最後）。録音・文字起こし・要約・議事録は、Plugin が失敗しても止まりません。
+録音・文字起こし・要約・議事録は、Plugin が失敗しても止まりません。まず、録音中の画面の「提案」を見ます。
+
+- **⚠ がある**: 見つかった Plugin が失敗したか、動かせない。下の 1〜3 と表へ
+- **⚠ は無く、「会議の発話と要約を渡している Plugin」に自分の Plugin の名前も無い**（「提案」そのものが無いときも）: 見つかっていないか、スイッチが切れている。表の最後の 2 行へ
+- **名前はあり、「（まだありません）」**: まだ一度も成功していない。発話が確定するまで呼ばれないので、何か話してみる
+- **名前はあり、「（なし）」か、自分の提案だけが出ない**: Plugin は成功したが、提案を返していない。成功した回の標準エラーは残らないので、`autonote dev suggest` で見る。うまくいかなかったときは、0 以外の終了コードで終わらせると ⚠ が出る
 
 1. ⚠ の行を読む。理由と、標準エラーに何か書いていればその最後の行が出ている
-2. 会議の後なら `~/Library/Application Support/AutoNote/logs/suggestions.log` を開く（設定の「ログを表示」）。時刻・会議 ID・Plugin・失敗の種類が 1 行ずつある
-3. その会議 ID のフォルダ `transcripts/<会議 ID>/suggestion-failures/<Plugin>/` に、最後に失敗した回の `stdout.txt` と `stderr.txt` がある（会議の中身を含みうる。会議を削除すると一緒に消える）
+2. 会議の後なら `~/Library/Application Support/AutoNote/logs/suggestions.log` を開く（設定の「ログを表示」）。時刻・会議 ID・置いたファイルかフォルダの名前（`plugin.json` の `name` ではない）・失敗の種類が 1 行ずつある
+3. その会議 ID のフォルダ `transcripts/<会議 ID>/suggestion-failures/<置いたファイルかフォルダの名前>/` に、最後に失敗した回の `stdout.txt` と `stderr.txt` がある（会議の中身を含みうる。会議を削除すると一緒に消える）
 
 | 出る理由 | 直し方 |
 |---|---|
@@ -158,5 +172,6 @@ $AN dev suggest live.json --print-input > in.json  # Plugin に渡す JSON だ�
 | 返事を読めません: JSON ではありません | 標準出力に JSON 以外のものを書いていないか確かめる |
 | 時間切れ | `plugin.json` の `timeout_sec` を延ばす |
 | 「リアルタイムの文字起こしが始まるのを待っています」のまま | Plugin は、リアルタイムの文字起こしが動いているときだけ呼ばれる。録音中の画面に文字が出ているかを見る |
-| 「提案」が出ず、設定 › Automations の「Plugin とみなさなかった項目」に名前がある | 1 ファイルなら、1 行目の `#!` と `chmod +x` を確かめる。フォルダなら、中に `suggest` という名前のファイルを置く |
-| 「提案」が出ず、設定の一覧に名前がある | スイッチが入っているかを見る |
+| Plugin のスイッチ: 設定を読めず… | `settings.json` が壊れていて、どれを切ってあるか分からない。設定 › Automations でスイッチを確かめ、1 回切り替える |
+| 名前が無く、設定 › Automations の「Plugin とみなさなかった項目」に名前がある | 1 ファイルなら、1 行目の `#!` と `chmod +x` を確かめる。フォルダなら、中に `suggest` という名前のファイルを置く |
+| 名前が無く、設定 › Automations の一覧にはある | スイッチが入っているかを見る |
