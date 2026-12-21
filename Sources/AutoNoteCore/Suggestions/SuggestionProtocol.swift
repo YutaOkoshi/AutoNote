@@ -151,10 +151,9 @@ public enum SuggestionFailure: Error, Equatable, Sendable {
     /// The shell could not be started.
     case notStarted(String)
     case timedOut(seconds: Double)
-    /// `said` is the last line the plugin wrote to its standard error; empty when it wrote none.
-    case exited(Int32, said: String)
+    case exited(Int32)
     /// Ended by a signal AutoNote did not send.
-    case killed(said: String)
+    case killed
     case tooMuchOutput(limit: Int)
     /// The standard output is not the reply `SuggestionReply.parse` reads; the reason never quotes it.
     case unreadable(String)
@@ -167,7 +166,7 @@ public enum SuggestionFailure: Error, Equatable, Sendable {
         switch self {
         case .notStarted: "not started"
         case .timedOut: "timed out"
-        case .exited(let code, _): "exit \(code)"
+        case .exited(let code): "exit \(code)"
         case .killed: "ended by a signal"
         case .tooMuchOutput: "too much output"
         case .unreadable(let why): "unreadable reply (\(why))"
@@ -176,14 +175,13 @@ public enum SuggestionFailure: Error, Equatable, Sendable {
         }
     }
 
-    /// For the screen.
+    /// For the screen, without the plugin's own words (`SuggestionRun.failureMessage` adds them).
     public var message: String {
-        func with(_ said: String, _ head: String) -> String { said.isEmpty ? head : "\(head): \(said)" }
         switch self {
         case .notStarted(let why): return "起動できませんでした: \(why)"
         case .timedOut(let seconds): return "時間切れ（\(Self.number(seconds)) 秒）"
-        case .exited(let code, let said): return with(said, "失敗しました（終了コード \(code)）")
-        case .killed(let said): return with(said, "途中で終了しました")
+        case .exited(let code): return "失敗しました（終了コード \(code)）"
+        case .killed: return "途中で終了しました"
         case .tooMuchOutput(let limit): return "出力が大きすぎます（\(limit / 1_048_576) MB まで）"
         case .unreadable(let why): return "返事を読めません: \(why)"
         case .unsupportedVersion(let v):
@@ -192,7 +190,7 @@ public enum SuggestionFailure: Error, Equatable, Sendable {
         }
     }
 
-    static func number(_ d: Double) -> String { d == d.rounded() ? String(Int(d)) : String(d) }
+    static func number(_ d: Double) -> String { Int(exactly: d).map(String.init) ?? String(d) }
 }
 
 /// What a plugin wrote to its standard output.

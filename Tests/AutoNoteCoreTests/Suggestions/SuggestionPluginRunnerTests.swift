@@ -46,14 +46,15 @@ import AutoNoteTestSupport
         let ok = try await run(#"echo '{"suggestions":[]}'"#, fx, runner: fx.runner(shell: [shell.path, "-c"]))
         #expect(ok.result == .success(SuggestionReply()))
         let bad = try await run("exit 4", fx, runner: fx.runner(shell: [shell.path, "-c"]))
-        #expect(bad.result == .failure(.exited(4, said: "")))
+        #expect(bad.result == .failure(.exited(4)) && bad.failureMessage == "失敗しました（終了コード 4）")
     }
 
     @Test func aFailureCarriesTheLastLineAndKeepsTheOutput() async throws {
         let fx = try PluginsFixture()
         defer { fx.remove() }
         let run = try await run("echo partial; echo first >&2; echo 'API の鍵がありません' >&2; echo >&2; exit 3", fx)
-        #expect(run.result == .failure(.exited(3, said: "API の鍵がありません")))
+        #expect(run.result == .failure(.exited(3)))
+        #expect(run.failureMessage == "失敗しました（終了コード 3）: API の鍵がありません")
         #expect(String(decoding: run.stdout, as: UTF8.self) == "partial\n")
         #expect(String(decoding: run.stderr, as: UTF8.self) == "first\nAPI の鍵がありません\n\n")
     }
@@ -62,7 +63,33 @@ import AutoNoteTestSupport
         let fx = try PluginsFixture()
         defer { fx.remove() }
         let run = try await run("printf 'x%.0s' $(seq 1 500) >&2; exit 1", fx)
-        #expect(run.result == .failure(.exited(1, said: String(repeating: "x", count: 200) + "…")))
+        #expect(run.failureMessage == "失敗しました（終了コード 1）: " + String(repeating: "x", count: 200) + "…")
+    }
+
+    /// Whatever went wrong, the plugin's own last words are the best hint there is.
+    @Test func theLastLineComesWithEveryFailure() async throws {
+        let fx = try PluginsFixture()
+        defer { fx.remove() }
+        let slow = try await run("echo 'API を待っています' >&2; exec sleep \(outlivesPatience)", fx, timeout: 1)
+        #expect(slow.failureMessage == "時間切れ（1 秒）: API を待っています")
+        let bad = try await run("echo 'debug' >&2; echo hello", fx)
+        #expect(bad.failureMessage == "返事を読めません: JSON ではありません: debug")
+        #expect(try await run("echo note >&2", fx).failureMessage == nil)
+    }
+
+    /// What `autonote dev suggest` uses: a command only the terminal knows must not be found.
+    @Test func theAppsEnvironmentHasNothingOfTheTerminal() async throws {
+        let terminal = ["PATH": "/opt/mine:/usr/bin", "HOME": "/h", "USER": "u", "LOGNAME": "u", "TMPDIR": "/t", "SHELL": "/bin/zsh",
+                        "API_KEY": "x", "LANG": "ja_JP.UTF-8"]
+        #expect(SuggestionPluginRunner.environmentOfTheApp(terminal) == [
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/h", "USER": "u", "LOGNAME": "u", "TMPDIR": "/t", "SHELL": "/bin/zsh"])
+        let fx = try PluginsFixture()
+        defer { fx.remove() }
+        try fx.write("p/suggest", "#!/bin/sh\nenv > env.txt\n")
+        let runner = SuggestionPluginRunner(shell: ["/bin/zsh", "-fc"], environment: ["PATH": "/usr/bin:/bin", "ONLY": "this"])
+        _ = await runner.run(try #require(fx.load().first), input: suggestionInput())
+        let env = try String(contentsOf: fx.folder.appending(path: "p/env.txt"), encoding: .utf8).split(separator: "\n")
+        #expect(env.contains("ONLY=this") && env.contains("PATH=/usr/bin:/bin"))
     }
 
     @Test func notJSONIsAFailure() async throws {
@@ -143,7 +170,7 @@ import AutoNoteTestSupport
         let fx = try PluginsFixture()
         defer { fx.remove() }
         let run = try await run(#"echo '{"suggestions":[]}'; exec >&- 2>&-; sleep 0.3; exit 5"#, fx)
-        #expect(run.result == .failure(.exited(5, said: "")))
+        #expect(run.result == .failure(.exited(5)))
     }
 
     @Test func aLinkRunsInTheFolderItPointsTo() async throws {

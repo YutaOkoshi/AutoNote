@@ -9,6 +9,18 @@ public struct SuggestionRun: Equatable, Sendable {
     public init(result: Result<SuggestionReply, SuggestionFailure>, stdout: Data = Data(), stderr: Data = Data()) {
         self.result = result; self.stdout = stdout; self.stderr = stderr
     }
+
+    /// The longest part of the plugin's own words in a message.
+    static let saidLimit = 200
+
+    /// Why it failed, for the screen: with the last line of the standard error that is not blank. nil when it did not fail.
+    public var failureMessage: String? {
+        guard case .failure(let failure) = result else { return nil }
+        let line = String(decoding: stderr.suffix(4096), as: UTF8.self).split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""
+        let said = line.count > Self.saidLimit ? String(line.prefix(Self.saidLimit)) + "…" : line
+        return said.isEmpty ? failure.message : "\(failure.message): \(said)"
+    }
 }
 
 /// Runs a suggestion plugin once: the input JSON on its standard input, the reply from its standard output. It runs
@@ -17,17 +29,24 @@ public struct SuggestionRun: Equatable, Sendable {
 public struct SuggestionPluginRunner: Sendable {
     /// Both streams together. A real reply is a few KB; past this a plugin is taken to be stuck in a loop.
     public static let defaultOutputLimit = 10 * 1_048_576
-    /// The longest part of the plugin's own words in a message.
-    static let saidLimit = 200
 
     private let shell: [String]
     private let killGrace: Duration
     private let outputLimit: Int
+    private let environment: [String: String]
 
     public init(shell: [String] = AutomationRunner.defaultShell,
                 killGrace: Duration = .seconds(AutomationRunner.defaultKillGraceSeconds),
-                outputLimit: Int = defaultOutputLimit) {
-        self.shell = shell; self.killGrace = killGrace; self.outputLimit = outputLimit
+                outputLimit: Int = defaultOutputLimit,
+                environment: [String: String] = ProcessInfo.processInfo.environment) {
+        self.shell = shell; self.killGrace = killGrace; self.outputLimit = outputLimit; self.environment = environment
+    }
+
+    /// The part of a terminal's environment that an app opened from the Finder has too, with macOS's own `PATH`: a
+    /// command that only the terminal finds must fail in a try as it would in a meeting.
+    public static func environmentOfTheApp(_ terminal: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        terminal.filter { ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR"].contains($0.key) }
+            .merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]) { $1 }
     }
 
     /// `CapturedProcess` reads descriptors 8 and 9; the shell's own output goes nowhere.
@@ -39,7 +58,7 @@ public struct SuggestionPluginRunner: Sendable {
         do {
             output = try await CapturedProcess.run(
                 arguments: shell + [Self.command, plugin.executable.path, plugin.workingDirectory.path],
-                environment: ProcessInfo.processInfo.environment, stdin: try input.json(),
+                environment: environment, stdin: try input.json(),
                 timeout: .seconds(plugin.timeout), killGrace: killGrace, outputLimit: outputLimit)
         } catch {
             return SuggestionRun(result: .failure(.notStarted("\(error)")))
@@ -52,8 +71,8 @@ public struct SuggestionPluginRunner: Sendable {
         case .cancelled: return .failure(.cancelled)
         case .timedOut: return .failure(.timedOut(seconds: timeout))
         case .overLimit: return .failure(.tooMuchOutput(limit: outputLimit))
-        case .killed: return .failure(.killed(said: Self.said(output.stderr)))
-        case .exited(let code) where code != 0: return .failure(.exited(code, said: Self.said(output.stderr)))
+        case .killed: return .failure(.killed)
+        case .exited(let code) where code != 0: return .failure(.exited(code))
         case .exited: break
         }
         do throws(SuggestionFailure) {
@@ -61,12 +80,5 @@ public struct SuggestionPluginRunner: Sendable {
         } catch {
             return .failure(error)
         }
-    }
-
-    /// The last line of the standard error that is not blank, cut to `saidLimit`.
-    static func said(_ stderr: Data) -> String {
-        let line = String(decoding: stderr.suffix(4096), as: UTF8.self).split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty } ?? ""
-        return line.count > saidLimit ? String(line.prefix(saidLimit)) + "…" : line
     }
 }

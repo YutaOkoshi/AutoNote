@@ -567,9 +567,9 @@ public enum UserAction: Equatable, Sendable {
         }
     }
 
-    /// Kept per meeting: a late update of an earlier meeting never reaches the recording one's age line.
     private func applySuggestions(_ u: SuggestionUpdate) { suggestionUpdates[u.meetingID] = u }
 
+    /// Kept per meeting: a late update of an earlier meeting never reaches the recording one's age line.
     private func applyLiveSummary(_ u: LiveSummaryUpdate) {
         liveSummaries[u.meetingID] = u
         let s = recorder

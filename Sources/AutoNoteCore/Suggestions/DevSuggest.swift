@@ -43,7 +43,7 @@ public struct DevSuggestArguments: Equatable, Sendable {
 }
 
 /// `autonote dev suggest`: runs every plugin once the way the app does, on a transcript from a file. It writes nothing
-/// to the data folder and does not look at the switches.
+/// to the data folder.
 public enum DevSuggest {
     /// The one JSON line printed.
     public struct Line: Encodable, Equatable, Sendable {
@@ -100,6 +100,19 @@ public enum DevSuggest {
                                utterances: utterances, summary: summary)
     }
 
+    /// The plugins to run: those in the folder that was named, or those in the app's folder that are switched on.
+    /// Throws when the switches cannot be read (`SettingsStore` would move the file aside and switch everything on).
+    public static func find(_ o: DevSuggestArguments, paths: AppPaths) throws -> (listing: SuggestionPluginListing, switchedOff: [String]) {
+        if let named = o.plugins { return (SuggestionPluginFolder(url: named).load(), []) }
+        var listing = SuggestionPluginFolder(url: paths.suggestionPluginsDirectory).load()
+        guard FileManager.default.fileExists(atPath: paths.settingsFile.path) else { return (listing, []) }
+        let off = Set(try AutoNoteJSON.decoder().decode(Settings.self, from: Data(contentsOf: paths.settingsFile))
+            .disabledSuggestionPlugins)
+        let switchedOff = listing.plugins.map(\.id).filter(off.contains)
+        listing.plugins.removeAll { off.contains($0.id) }
+        return (listing, switchedOff)
+    }
+
     /// One plugin after the other. `onErrors` gets what each plugin wrote to its standard error.
     public static func run(_ listing: SuggestionPluginListing, input: SuggestionInput, runner: SuggestionPluginRunner,
                            onErrors: (Data) -> Void) async -> Line {
@@ -115,7 +128,7 @@ public enum DevSuggest {
                     out.ok = true
                     out.skipped = reply.skipped
                     out.suggestions = reply.suggestions.map(Line.Item.init)
-                case .failure(let failure): out.error = failure.message
+                case .failure: out.error = run.failureMessage
                 }
             }
             line.plugins.append(out)

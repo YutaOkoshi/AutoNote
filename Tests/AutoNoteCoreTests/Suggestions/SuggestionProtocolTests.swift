@@ -65,11 +65,11 @@ import AutoNoteTestSupport
 
     @Test func theLogsNeverGetThePluginsWords() {
         #expect(SuggestionFailure.unreadable("JSON ではありません").kind == "unreadable reply (JSON ではありません)")
-        #expect(SuggestionFailure.exited(3, said: "秘密の話").kind == "exit 3")
-        #expect(SuggestionFailure.exited(3, said: "秘密の話").message == "失敗しました（終了コード 3）: 秘密の話")
-        #expect(SuggestionFailure.exited(3, said: "").message == "失敗しました（終了コード 3）")
+        #expect(SuggestionFailure.exited(3).kind == "exit 3")
+        #expect(SuggestionFailure.exited(3).message == "失敗しました（終了コード 3）")
         #expect(SuggestionFailure.timedOut(seconds: 30).message == "時間切れ（30 秒）")
         #expect(SuggestionFailure.timedOut(seconds: 1.5).message == "時間切れ（1.5 秒）")
+        #expect(SuggestionFailure.number(1e19) == "1e+19")   // past what an Int holds; the settings show an interval this way
     }
 }
 

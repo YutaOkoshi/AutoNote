@@ -47,7 +47,35 @@ import AutoNoteTestSupport
         let line = await DevSuggest.run(fx.listing(), input: suggestionInput(), runner: fx.runner()) { errors += $0 }
         #expect(!line.succeeded)
         #expect(String(decoding: errors, as: UTF8.self) == "checking\n")
-        #expect(String(decoding: try line.encoded(), as: UTF8.self) == #"{"ignored":["README.md"],"plugins":[{"error":null,"name":"a","ok":true,"plugin":"a.sh","skipped":["suggestions[1]: title がありません"],"suggestions":[{"links":[],"title":"a"}]},{"error":"失敗しました（終了コード 3）","name":"b","ok":false,"plugin":"b.sh","skipped":[],"suggestions":[]},{"error":"実行できる権限がありません（chmod +x c.sh で直せます）","name":"c","ok":false,"plugin":"c.sh","skipped":[],"suggestions":[]}]}"#)
+        #expect(String(decoding: try line.encoded(), as: UTF8.self) == #"{"ignored":["README.md"],"plugins":[{"error":null,"name":"a","ok":true,"plugin":"a.sh","skipped":["suggestions[1]: title がありません"],"suggestions":[{"links":[],"title":"a"}]},{"error":"失敗しました（終了コード 3）","name":"b","ok":false,"plugin":"b.sh","skipped":[],"suggestions":[]},{"error":"実行できる権限がありません（chmod +x '"# + fx.folder.path + #"/c.sh' で直せます）","name":"c","ok":false,"plugin":"c.sh","skipped":[],"suggestions":[]}]}"#)
+    }
+
+    /// A switched-off plugin may send the meeting out; a try of another one must not hand it a transcript.
+    @Test func whatIsSwitchedOffIsLeftOutOfTheAppsFolderOnly() throws {
+        let fx = try PluginsFixture()
+        defer { fx.remove() }
+        let paths = AppPaths(root: fx.root.appending(path: "data"))
+        func put(_ folder: URL) throws {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for name in ["on.sh", "off.sh"] { try fx.chmod(try fx.write(name, "#!/bin/sh\n"), 0o755) }
+            for name in ["on.sh", "off.sh"] {
+                try FileManager.default.copyItem(at: fx.folder.appending(path: name), to: folder.appending(path: name))
+            }
+        }
+        try put(paths.suggestionPluginsDirectory)
+        let live = fx.root.appending(path: "live.json")
+        #expect(try DevSuggest.find(DevSuggestArguments(live: live), paths: paths).listing.plugins.map(\.id) == ["off.sh", "on.sh"])
+
+        try Data(#"{"disabled_suggestion_plugins": ["off.sh"]}"#.utf8).write(to: paths.settingsFile)
+        let found = try DevSuggest.find(DevSuggestArguments(live: live), paths: paths)
+        #expect(found.listing.plugins.map(\.id) == ["on.sh"] && found.switchedOff == ["off.sh"])
+        let named = try DevSuggest.find(DevSuggestArguments(live: live, plugins: paths.suggestionPluginsDirectory), paths: paths)
+        #expect(named.listing.plugins.count == 2 && named.switchedOff.isEmpty)
+
+        // The switches cannot be read: nothing runs, and the file stays where it is.
+        try Data("{".utf8).write(to: paths.settingsFile)
+        #expect(throws: (any Error).self) { try DevSuggest.find(DevSuggestArguments(live: live), paths: paths) }
+        #expect(FileManager.default.fileExists(atPath: paths.settingsFile.path))
     }
 
     @Test func findingNothingIsNotASuccess() async {

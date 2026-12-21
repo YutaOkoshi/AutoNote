@@ -105,7 +105,7 @@ public struct SuggestionPluginFolder: Sendable {
 
     private static func problem(ofProgram file: URL, _ path: String) -> String? {
         guard FileManager.default.isExecutableFile(atPath: file.path) else {
-            return "実行できる権限がありません（chmod +x \(path) で直せます）"
+            return "実行できる権限がありません（chmod +x \(OwnerOnlyWritable.quoted(file)) で直せます）"
         }
         // A shell runs any other text as its own commands, whatever language it is written in.
         guard Head(file) != .other else { return "1 行目に #!/usr/bin/env python3 のような指定がありません（\(path)）" }
@@ -169,14 +169,16 @@ public struct SuggestionPluginFolder: Sendable {
 enum OwnerOnlyWritable {
     static func check(_ url: URL) -> Bool { problem(url) == nil }
 
+    /// The path as it is typed in a shell, from any folder.
+    static func quoted(_ url: URL) -> String { "'" + url.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
+
     /// A person's sentence; nil when it is fine.
     static func problem(_ url: URL) -> String? {
         var st = stat()
         guard stat(url.path, &st) == 0 else { return "\(url.path) の権限を読めません" }
         if st.st_uid != getuid() { return "自分の所有ではないため動かしません（自分でコピーし直すと直せます: \(url.path)）" }
         guard st.st_mode & (S_IWGRP | S_IWOTH) == 0 else {
-            let quoted = "'" + url.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-            return "自分以外が書き換えられるため動かしません（chmod go-w \(quoted) で直せます）"
+            return "自分以外が書き換えられるため動かしません（chmod go-w \(quoted(url)) で直せます）"
         }
         return nil
     }

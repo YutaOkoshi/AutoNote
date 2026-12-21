@@ -85,6 +85,7 @@ public actor SuggestionScheduler: SuggestionPort {
         var summary: LiveSummaryOutput?
         var plugins: [String: PluginState] = [:]
         var list = SuggestionList()
+        var saving = false
         /// As of the last tick.
         var active: [SuggestionPlugin] = []
         var folderProblem: String?
@@ -286,16 +287,28 @@ public actor SuggestionScheduler: SuggestionPort {
             }
             let changed = sessions[id]?.list.add(new) ?? false
             emit(id)
-            if changed, let list = sessions[id]?.list { await deps.save(id, list) }
+            if changed { await save(id) }
         case .failure(.cancelled): break   // the app is quitting
         case .failure(let failure):
             // From the end: a plugin that always runs into a long time limit would otherwise never rest.
             sessions[id]?.plugins[plugin.id]?.notBefore = deps.clock.now().addingTimeInterval(plugin.interval)
-            sessions[id]?.plugins[plugin.id]?.warning = failure.message
+            sessions[id]?.plugins[plugin.id]?.warning = run.failureMessage
             log(id, plugin.id, failure.kind)
             emit(id)
             await deps.keepFailedOutput(id, plugin.id, run)
         }
+    }
+
+    /// One save at a time per meeting, so that the newest list is the last one written.
+    private func save(_ id: MeetingID) async {
+        guard sessions[id]?.saving == false else { return }   // the save under way goes on with the newest list
+        sessions[id]?.saving = true
+        var written: SuggestionList?
+        while let list = sessions[id]?.list, list != written {
+            await deps.save(id, list)
+            written = list
+        }
+        sessions[id]?.saving = false
     }
 
     private func log(_ id: MeetingID, _ who: String, _ what: String) { deps.log("\(id.rawValue) \(who): \(what)") }

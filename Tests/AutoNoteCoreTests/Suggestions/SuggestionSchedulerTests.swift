@@ -15,6 +15,8 @@ private final class PluginWorld: Sendable {
         var waiting: [String: CheckedContinuation<Void, Never>] = [:]
         var inputs: [(plugin: String, input: SuggestionInput)] = []
         var saved: [SuggestionList] = []
+        var holdsSave = false
+        var waitingSave: CheckedContinuation<Void, Never>?
         var keptFailures: [String] = []
         var logs: [String] = []
         var updates: [SuggestionUpdate] = []
@@ -37,6 +39,22 @@ private final class PluginWorld: Sendable {
             }
         }
         return state.withLock { $0.replies[plugin.id] } ?? SuggestionRun(result: .success(SuggestionReply()))
+    }
+
+    /// Slow when `holdsSave`: the list counts as written only once the save is released.
+    func save(_ list: SuggestionList) async {
+        if state.withLock({ $0.holdsSave }) {
+            await withCheckedContinuation { c in change { $0.waitingSave = c } }
+        }
+        change { $0.saved.append(list) }
+    }
+
+    func releaseSave() {
+        state.withLock { s in
+            s.holdsSave = false
+            defer { s.waitingSave = nil }
+            return s.waitingSave
+        }?.resume()
     }
 
     func release(_ plugin: String) {
@@ -67,7 +85,7 @@ private struct Harness {
             listing: { world[\.listing] },
             meeting: { id in world[\.meetingExists] ? .init(id: id, startedAt: Samples.start, language: .ja) : nil },
             run: { await world.run($0, $1) },
-            save: { _, list in world.change { $0.saved.append(list) } },
+            save: { _, list in await world.save(list) },
             keepFailedOutput: { _, plugin, _ in world.change { $0.keptFailures.append(plugin) } },
             log: { line in world.change { $0.logs.append(line) } },
             clock: clock))
@@ -143,8 +161,8 @@ private struct Harness {
         world.change { $0.replies[plugin] = SuggestionRun(result: .success(reply)) }
     }
 
-    func fail(_ plugin: String, _ failure: SuggestionFailure = .exited(1, said: "だめ")) {
-        world.change { $0.replies[plugin] = SuggestionRun(result: .failure(failure)) }
+    func fail(_ plugin: String, _ failure: SuggestionFailure = .exited(1), said: String = "だめ") {
+        world.change { $0.replies[plugin] = SuggestionRun(result: .failure(failure), stderr: Data(said.utf8)) }
     }
 
     func runs(_ plugin: String = "a") -> [SuggestionInput] {
@@ -254,6 +272,26 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
         h.world.release("a")
     }
 
+    /// Two saves at once could end in the wrong order and leave the older list in the file.
+    @Test func theNewestListIsTheLastOneSaved() async throws {
+        let h = await Harness([plugin("a"), plugin("b")])
+        defer { h.end() }
+        h.reply("a", "A")
+        h.reply("b", "B")
+        h.world.change { $0.holdsSave = true; $0.held = ["b"] }
+        try await h.start()
+        try await h.say([one])
+        try await h.pass(2)
+        try await waitUntil { h.world.state.withLock { $0.waitingSave != nil } }
+        h.world.release("b")
+        try await waitUntil { await h.scheduler.latestUpdates[h.id]?.suggestions.count == 2 }
+        try await h.settle()
+        #expect(h.world[\.saved].isEmpty)   // B waits for the save of A
+        h.world.releaseSave()
+        try await waitUntil { h.world[\.saved].count == 2 }
+        #expect(h.world[\.saved].map { $0.items.map(\.content.title) } == [["A"], ["B", "A"]])
+    }
+
     @Test func aPluginGetsItsOwnSuggestionsBack() async throws {
         let h = await Harness([plugin("a", interval: 0), plugin("b", interval: 0)])
         defer { h.end() }
@@ -274,7 +312,7 @@ private func plugin(_ id: String = "a", interval: Double = 20, problem: String? 
     @Test func aFailureShowsIsLoggedAndIsTriedAgain() async throws {
         let h = await Harness([plugin(interval: 10)])
         defer { h.end() }
-        h.fail("a", .exited(3, said: "秘密の話"))
+        h.fail("a", .exited(3), said: "秘密の話")
         h.world.change { $0.held = ["a"] }
         try await h.start()
         try await h.say([one])

@@ -93,8 +93,8 @@ import Testing
         try fx.write("lookup.py", script, mode: 0o644)
         try fx.write("folder/suggest", script, mode: 0o644)
         let problems = Dictionary(uniqueKeysWithValues: fx.load().map { ($0.id, $0.problem) })
-        #expect(problems["lookup.py"] == "実行できる権限がありません（chmod +x lookup.py で直せます）")
-        #expect(problems["folder"] == "実行できる権限がありません（chmod +x folder/suggest で直せます）")
+        #expect(problems["lookup.py"] == "実行できる権限がありません（chmod +x '\(fx.folder.path)/lookup.py' で直せます）")
+        #expect(problems["folder"] == "実行できる権限がありません（chmod +x '\(fx.folder.path)/folder/suggest' で直せます）")
     }
 
     @Test func aFolderWithoutSuggestIsAProblem() throws {

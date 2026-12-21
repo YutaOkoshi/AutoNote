@@ -21,12 +21,14 @@ enum DevSuggestCommand {
             FileHandle.standardOutput.write(try input.json())
             return 0
         }
-        let folder = o.plugins ?? AppPaths.resolve().suggestionPluginsDirectory
-        let listing = SuggestionPluginFolder(url: folder).load()
-        if listing.plugins.isEmpty {
+        let paths = AppPaths.resolve()
+        let folder = o.plugins ?? paths.suggestionPluginsDirectory
+        let (listing, switchedOff) = try DevSuggest.find(o, paths: paths)
+        for id in switchedOff { DevCommands.printError("スイッチを切ってあるため動かしません: \(id)") }
+        if listing.plugins.isEmpty, switchedOff.isEmpty {
             DevCommands.printError("Plugin が見つかりません: \(folder.path)" + (listing.problem.map { "（\($0)）" } ?? ""))
         }
-        let line = await DevSuggest.run(listing, input: input, runner: SuggestionPluginRunner()) {
+        let line = await DevSuggest.run(listing, input: input, runner: SuggestionPluginRunner(environment: SuggestionPluginRunner.environmentOfTheApp())) {
             FileHandle.standardError.write($0)
         }
         FileHandle.standardOutput.write(try line.encoded() + Data("\n".utf8))
