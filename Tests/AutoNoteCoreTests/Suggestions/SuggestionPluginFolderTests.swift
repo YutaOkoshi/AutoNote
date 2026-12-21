@@ -30,6 +30,7 @@ import Testing
         #expect(plugin.id == "glossary" && plugin.name == "用語集")
         #expect(plugin.executable.path == file.path)
         #expect(plugin.interval == 0.5 && plugin.timeout == 5)
+        #expect(plugin.unknownKeys == ["author"])
         #expect(plugin.problem == nil)
     }
 
@@ -61,6 +62,20 @@ import Testing
         try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: fx.folder.appending(path: "tool"))
         #expect(fx.load().map(\.id) == ["tool"])
         #expect(fx.load().first?.problem == nil)
+    }
+
+    @Test func aFolderWhoseProgramHasAnExtensionSaysWhatToRename() throws {
+        let fx = try PluginsFixture()
+        defer { fx.remove() }
+        try fx.write("folder/suggest.py", script)
+        #expect(fx.load().first?.problem == "実行するファイルの名前を、suggest.py から suggest に変えてください")
+    }
+
+    @Test func somebodyElsesFileDoesNotRun() throws {
+        let fx = try PluginsFixture()
+        defer { fx.remove() }
+        try FileManager.default.createSymbolicLink(at: fx.folder.appending(path: "true"), withDestinationURL: URL(filePath: "/usr/bin/true"))
+        #expect(fx.load().first?.problem?.hasPrefix("自分の所有ではないため動かしません") == true)
     }
 
     @Test func pluginsWithTheSameNameAreToldApart() throws {

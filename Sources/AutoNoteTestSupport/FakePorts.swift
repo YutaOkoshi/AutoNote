@@ -193,6 +193,7 @@ public actor FakeMeetingsPort: MeetingsPort {
     public var importedID = MeetingID(rawValue: "20261024-1400-0000")
     public var mergedID = MeetingID(rawValue: "20261024-1400-1111")
     public var liveSummaries: [MeetingID: LiveSummaryState] = [:]
+    public var suggestionsByID: [MeetingID: [Suggestion]] = [:]
 
     public init(rows: [MeetingRow] = []) { meetingRows = rows }
 
@@ -257,6 +258,11 @@ public actor FakeMeetingsPort: MeetingsPort {
     public func liveSummary(_ id: MeetingID) throws -> LiveSummaryState? {
         try record("liveSummary(\(id.rawValue))")
         return liveSummaries[id]
+    }
+
+    public func suggestions(_ id: MeetingID) throws -> [Suggestion] {
+        try record("suggestions(\(id.rawValue))")
+        return suggestionsByID[id] ?? []
     }
 
     private func record(_ call: String) throws(AppCommandError) {
@@ -335,6 +341,21 @@ public actor FakeLiveTranscriptPort: LiveTranscriptPort {
     public func updates() -> AsyncStream<[Utterance]> {
         calls.append("updates")
         return subscribers.stream { [weak self] id in Task { await self?.unsubscribe(id) } }
+    }
+
+    private func unsubscribe(_ id: UUID) { subscribers.remove(id) }
+}
+
+/// Pushes `SuggestionUpdate`s to every open `updates()` stream (no replay of earlier ones).
+public actor FakeSuggestionPort: SuggestionPort {
+    private var subscribers = Subscribers<SuggestionUpdate>()
+
+    public init() {}
+
+    public func send(_ u: SuggestionUpdate) { subscribers.yield(u) }
+
+    public func updates() -> AsyncStream<SuggestionUpdate> {
+        subscribers.stream { [weak self] id in Task { await self?.unsubscribe(id) } }
     }
 
     private func unsubscribe(_ id: UUID) { subscribers.remove(id) }
@@ -480,6 +501,7 @@ public struct FakePorts: Sendable {
     /// The real repository over memory (its behaviour is what the model's question actions rely on).
     public let questions: LiveQuestionsRepository
     public let translation: FakeTranslationPort
+    public let suggestions: FakeSuggestionPort
     public var ports: AppPorts
 
     public init(recorder: FakeRecorderPort = FakeRecorderPort(), events: FakeRecordingEventsPort = FakeRecordingEventsPort(),
@@ -489,7 +511,8 @@ public struct FakePorts: Sendable {
                 readiness: FakeReadinessPort = FakeReadinessPort(),
                 liveSummary: FakeLiveSummaryPort = FakeLiveSummaryPort(),
                 questions: LiveQuestionsRepository = LiveQuestionsRepository(storage: InMemoryLiveQuestionsStorage()),
-                translation: FakeTranslationPort = FakeTranslationPort()) {
+                translation: FakeTranslationPort = FakeTranslationPort(),
+                suggestions: FakeSuggestionPort = FakeSuggestionPort()) {
         self.recorder = recorder
         self.events = events
         self.queue = queue
@@ -502,8 +525,9 @@ public struct FakePorts: Sendable {
         self.liveSummary = liveSummary
         self.questions = questions
         self.translation = translation
+        self.suggestions = suggestions
         ports = AppPorts(recorder: recorder, events: events, queue: queue, meetings: meetings, automations: automations,
                          live: live, outputFolder: outputFolder, opener: opener, readiness: readiness,
-                         liveSummary: liveSummary, questions: questions, translation: translation)
+                         liveSummary: liveSummary, questions: questions, translation: translation, suggestions: suggestions)
     }
 }

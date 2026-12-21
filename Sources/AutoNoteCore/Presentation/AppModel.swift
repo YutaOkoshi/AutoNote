@@ -69,6 +69,8 @@ public enum UserAction: Equatable, Sendable {
     public private(set) var liveSummaryUpdatedText: String?
     /// The newest live summary update per meeting received in this launch.
     private var liveSummaries: [MeetingID: LiveSummaryUpdate] = [:]
+    /// The newest suggestions per meeting received in this launch.
+    private var suggestionUpdates: [MeetingID: SuggestionUpdate] = [:]
     /// The questions to ask: the draft (read at launch) and the meetings read so far (`loadQuestions`, a recording
     /// start), kept current by `LiveQuestionsPort.updates()`.
     public private(set) var questionLists: [LiveQuestionScope: [LiveQuestion]] = [:]
@@ -108,7 +110,7 @@ public enum UserAction: Equatable, Sendable {
     @ObservationIgnored private var levelTracker = InputLevelTracker()
     @ObservationIgnored private let bandDuration: Duration
 
-    private static let streamCount = 9
+    private static let streamCount = 10
     private static let refreshInterval: Duration = .seconds(30)
     private static let tickInterval: Duration = .seconds(1)
 
@@ -144,6 +146,7 @@ public enum UserAction: Equatable, Sendable {
             group.addTask { await self.consume(await ports.liveSummary.updates()) { await self.applyLiveSummary($0) } }
             group.addTask { await self.consume(await ports.questions.updates()) { await self.applyQuestions($0) } }
             group.addTask { await self.consume(await ports.translation.updates()) { await self.applyTranslation($0) } }
+            group.addTask { await self.consume(await ports.suggestions.updates()) { await self.applySuggestions($0) } }
             group.addTask { await self.every(Self.refreshInterval) { await self.refresh() } }
             group.addTask { await self.every(Self.tickInterval) { await self.updateElapsed() } }
         }
@@ -272,6 +275,9 @@ public enum UserAction: Equatable, Sendable {
 
     /// The newest live summary update of `id` received in this launch (the post-stop views fall back to the file).
     public func liveSummary(for id: MeetingID) -> LiveSummaryUpdate? { liveSummaries[id] }
+
+    /// The newest suggestions of `id` received in this launch (the post-stop views fall back to the file).
+    public func suggestions(for id: MeetingID) -> SuggestionUpdate? { suggestionUpdates[id] }
 
     /// The questions of `scope` as last read; empty until loaded.
     public func questions(_ scope: LiveQuestionScope) -> [LiveQuestion] { questionLists[scope] ?? [] }
@@ -562,6 +568,8 @@ public enum UserAction: Equatable, Sendable {
     }
 
     /// Kept per meeting: a late update of an earlier meeting never reaches the recording one's age line.
+    private func applySuggestions(_ u: SuggestionUpdate) { suggestionUpdates[u.meetingID] = u }
+
     private func applyLiveSummary(_ u: LiveSummaryUpdate) {
         liveSummaries[u.meetingID] = u
         let s = recorder

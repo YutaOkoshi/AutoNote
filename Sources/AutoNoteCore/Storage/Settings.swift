@@ -80,6 +80,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// JSON `auto_update_enabled`.
     public var autoUpdateEnabled: Bool = true
 
+    /// The items of the plugins folder that are switched off (`SuggestionPlugin.id`). JSON `disabled_suggestion_plugins`.
+    public var disabledSuggestionPlugins: [String] = []
+
     public static let liveSummaryIntervalRange: ClosedRange<Int> = 10...120
     public static let defaultLiveSummaryModel = "haiku"
 
@@ -177,6 +180,7 @@ public struct Settings: Codable, Equatable, Sendable {
         translationLicenseVersion = try c.decodeIfPresent(String.self, forKey: .translationLicenseVersion)
         translationShown = try c.decodeIfPresent(Bool.self, forKey: .translationShown) ?? translationShown
         autoUpdateEnabled = try c.decodeIfPresent(Bool.self, forKey: .autoUpdateEnabled) ?? autoUpdateEnabled
+        disabledSuggestionPlugins = try c.decodeIfPresent([String].self, forKey: .disabledSuggestionPlugins) ?? []
         // Backward compatibility: settings written while the consent notice existed carry `consent_notice_shown`.
         // Either key being true means the first run is done; only `first_run_completed` is written.
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)

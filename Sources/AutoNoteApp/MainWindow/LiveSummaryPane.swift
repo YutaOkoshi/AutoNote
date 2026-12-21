@@ -10,8 +10,11 @@ struct LiveSummarySections: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ForEach(content.sections, id: \.self) { section in
-                CollapsibleSection(section: section, badge: content.badge(section)) {
+                CollapsibleSection(section: section, badge: content.badge(section), badgeValue: content.badgeValue(section)) {
                     sectionBody(section)
+                }
+                if section == .suggestions, let receivers = content.suggestions?.receivers {
+                    SuggestionReceivers(text: receivers).padding(.leading, 18)
                 }
             }
         }
@@ -30,6 +33,8 @@ struct LiveSummarySections: View {
                         .font(.title3.bold())
                         .textSelection(.enabled)
                 }
+            case .suggestions:
+                if let suggestions = content.suggestions { SuggestionList(content: suggestions) }
             case .questions:
                 LiveQuestionsList(rows: content.questions, editable: content.editable,
                                   canAdd: content.canAddQuestion, onEdit: onEdit)
@@ -53,12 +58,14 @@ struct LiveSummarySections: View {
 private struct CollapsibleSection<Content: View>: View {
     let section: LiveSummarySection
     let badge: String?
+    let badgeValue: String
     @ViewBuilder let content: Content
     @AppStorage private var expanded: Bool
 
-    init(section: LiveSummarySection, badge: String?, @ViewBuilder content: () -> Content) {
+    init(section: LiveSummarySection, badge: String?, badgeValue: String, @ViewBuilder content: () -> Content) {
         self.section = section
         self.badge = badge
+        self.badgeValue = badgeValue
         self.content = content()
         _expanded = AppStorage(wrappedValue: section.expandedByDefault, section.storageKey)
     }
@@ -84,7 +91,7 @@ private struct CollapsibleSection<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(section.toggleLabel(expanded: expanded))
-            .accessibilityValue(badge ?? "")
+            .accessibilityValue(badgeValue)
             if expanded {
                 content.padding(.leading, 18)
             }
@@ -255,7 +262,7 @@ private struct QuestionAccessibilityActions: ViewModifier {
     }
 }
 
-/// The recording screen's right pane: 「✦ ライブ要約」 with the status and age at the right end, and the sections
+/// The recording screen's right pane: 「✦ ライブ要約」 (or 「提案」) with the status and age at the right end, and the sections
 /// in a scroll view that uses the full height.
 struct LiveSummaryPane: View {
     let content: LiveSummaryPaneContent
@@ -263,7 +270,7 @@ struct LiveSummaryPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaneHeader(symbol: "sparkles", title: LiveSummaryPresentation.paneTitle) {
+            PaneHeader(symbol: content.symbol, title: content.title) {
                 if let status = content.status {
                     Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -306,7 +313,7 @@ struct StoredLiveSummaryCard: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PaneHeader(symbol: "sparkles", title: LiveSummaryPresentation.paneTitle) { EmptyView() }
+            PaneHeader(symbol: content.symbol, title: content.title) { EmptyView() }
             CappedScrollView(maxHeight: LiveSummaryLayout.stackedMaxHeight) {
                 LiveSummarySections(content: content, onEdit: onEdit)
                     .padding(.horizontal, 12)
@@ -377,19 +384,21 @@ struct QuestionsDraftPanel: View {
     }
 }
 
-/// The post-stop card of a meeting: this launch's newest result (or the stored one) and its questions, whose checks
-/// still toggle; nothing when there is neither.
+/// The post-stop card of a meeting: this launch's newest result and suggestions (or the stored ones) and its questions,
+/// whose checks still toggle; nothing when there is none of them.
 struct StoredLiveSummary: View {
     let model: AppModel
     let id: MeetingID
     let stored: LiveSummaryState?
+    let storedSuggestions: [Suggestion]
     /// The meeting's live summary translation (`MeetingTranslation.liveSummary`).
     var translation: SummaryTranslationDocument?
 
     var body: some View {
         if let content = LiveSummaryPresentation.stored(
             state: model.liveSummary(for: id)?.state ?? stored, questions: model.questions(.meeting(id)),
-            translation: TranslationPresentation.summaryTranslation(translation, shown: model.translationShown)) {
+            translation: TranslationPresentation.summaryTranslation(translation, shown: model.translationShown),
+            suggestions: SuggestionPresentation.stored(model.suggestions(for: id)?.suggestions ?? storedSuggestions)) {
             StoredLiveSummaryCard(content: content) { edit in
                 guard case .setAsked = edit else { return }   // read-only otherwise
                 Task { await model.perform(.editQuestion(edit, in: .meeting(id))) }

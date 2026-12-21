@@ -59,6 +59,7 @@ struct AutomationsTab: View {
                     Text("コマンドは /bin/zsh -lc で動きます。会議の情報は環境変数 AUTONOTE_* と標準入力の JSON で渡します。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                SuggestionPluginsSection(env: env)
                 Section("手動実行") {
                     Picker("会議", selection: $runMeetingID) {
                         Text("選んでください").tag(String?.none)

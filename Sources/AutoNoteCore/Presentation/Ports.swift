@@ -112,6 +112,8 @@ public protocol MeetingsPort: Sendable {
     func markMicSilenceSeen(_ id: MeetingID) async throws
     /// `transcripts/<id>/live-summary.json`; nil when the meeting has none.
     func liveSummary(_ id: MeetingID) async throws -> LiveSummaryState?
+    /// `transcripts/<id>/suggestions.json`; empty when the meeting has none.
+    func suggestions(_ id: MeetingID) async throws -> [Suggestion]
 }
 
 public protocol AutomationsPort: Sendable {
@@ -146,6 +148,17 @@ public protocol LiveSummaryPort: Sendable {
     func updates() async -> AsyncStream<LiveSummaryUpdate>
 }
 
+/// Implemented by `SuggestionScheduler`.
+public protocol SuggestionPort: Sendable {
+    func updates() async -> AsyncStream<SuggestionUpdate>
+}
+
+/// No plugins: nothing is ever suggested.
+public struct NoSuggestionPort: SuggestionPort {
+    public init() {}
+    public func updates() async -> AsyncStream<SuggestionUpdate> { AsyncStream { $0.finish() } }
+}
+
 /// Implemented by `LiveQuestionsRepository`: the person's questions, before and during a meeting.
 public protocol LiveQuestionsPort: Sendable {
     func list(_ scope: LiveQuestionScope) async -> [LiveQuestion]
@@ -177,12 +190,13 @@ public struct AppPorts: Sendable {
     public var questions: any LiveQuestionsPort
     public var translation: any TranslationPort
     public var update: any UpdatePort
+    public var suggestions: any SuggestionPort
 
     public init(recorder: any RecorderPort, events: any RecordingEventsPort, queue: any QueuePort, meetings: any MeetingsPort,
                 automations: any AutomationsPort, live: any LiveTranscriptPort, outputFolder: any OutputFolderPort,
                 opener: any FileOpener, readiness: any ReadinessPort, liveSummary: any LiveSummaryPort,
                 questions: any LiveQuestionsPort, translation: any TranslationPort = NoTranslationPort(),
-                update: any UpdatePort = NoUpdatePort()) {
+                update: any UpdatePort = NoUpdatePort(), suggestions: any SuggestionPort = NoSuggestionPort()) {
         self.recorder = recorder
         self.events = events
         self.queue = queue
@@ -196,5 +210,6 @@ public struct AppPorts: Sendable {
         self.questions = questions
         self.translation = translation
         self.update = update
+        self.suggestions = suggestions
     }
 }

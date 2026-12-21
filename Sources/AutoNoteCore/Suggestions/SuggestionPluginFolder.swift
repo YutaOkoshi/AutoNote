@@ -13,6 +13,8 @@ public struct SuggestionPlugin: Equatable, Sendable, Identifiable {
     public var timeout: Double
     /// Why it cannot run (a person's sentence); nil when it can.
     public var problem: String?
+    /// Keys of `plugin.json` that mean nothing (a typo leaves the default in place, so the settings list them).
+    public var unknownKeys: [String] = []
 
     public static let defaultInterval: Double = 20
     public static let defaultTimeout: Double = 30
@@ -82,17 +84,21 @@ public struct SuggestionPluginFolder: Sendable {
         return SuggestionPlugin(id: name, name: stem.isEmpty ? name : stem, executable: file, problem: problem(ofProgram: file, name))
     }
 
-    /// nil for a folder that has neither `suggest` nor `plugin.json`.
+    /// nil for a folder with nothing named `suggest` or `suggest.*`, nor `plugin.json`.
     private static func folderPlugin(_ folder: URL, _ name: String) -> SuggestionPlugin? {
         let file = folder.appending(path: entryPoint), config = folder.appending(path: configFile)
         let hasProgram = FileManager.default.fileExists(atPath: file.path) && !isFolder(file)
         let hasConfig = FileManager.default.fileExists(atPath: config.path)
-        guard hasProgram || hasConfig else { return nil }
+        let misnamed = hasProgram ? nil : (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.sorted()
+            .first { $0.hasPrefix(entryPoint + ".") && !isFolder(folder.appending(path: $0)) }
+        guard hasProgram || hasConfig || misnamed != nil else { return nil }
         var plugin = SuggestionPlugin(id: name, name: name, executable: file)
         // Read first: a problem is shown under the name the file gives.
         let configProblem = hasConfig ? apply(config, to: &plugin) ?? OwnerOnlyWritable.problem(config) : nil
         plugin.problem = OwnerOnlyWritable.problem(folder)
-            ?? (hasProgram ? problem(ofProgram: file, "\(name)/\(entryPoint)") : "フォルダの中に、実行するファイル \(entryPoint) がありません")
+            ?? (hasProgram ? problem(ofProgram: file, "\(name)/\(entryPoint)")
+                : misnamed.map { "実行するファイルの名前を、\($0) から \(entryPoint) に変えてください" }
+                    ?? "フォルダの中に、実行するファイル \(entryPoint) がありません")
             ?? configProblem
         return plugin
     }
@@ -111,6 +117,7 @@ public struct SuggestionPluginFolder: Sendable {
     private static func apply(_ config: URL, to plugin: inout SuggestionPlugin) -> String? {
         guard let data = try? Data(contentsOf: config), let root = try? JSONSerialization.jsonObject(with: data),
               let object = root as? [String: Any] else { return "\(configFile) を読めません（JSON のオブジェクトにしてください）" }
+        plugin.unknownKeys = object.keys.filter { !["name", "interval_sec", "timeout_sec"].contains($0) }.sorted()
         if let raw = object["name"], !(raw is NSNull) {
             guard let name = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
                 return "\(configFile) の name は空でない文字列にしてください"
@@ -166,7 +173,7 @@ enum OwnerOnlyWritable {
     static func problem(_ url: URL) -> String? {
         var st = stat()
         guard stat(url.path, &st) == 0 else { return "\(url.path) の権限を読めません" }
-        if st.st_uid != getuid() { return "\(url.path) の持ち主が自分ではないため動かしません" }
+        if st.st_uid != getuid() { return "自分の所有ではないため動かしません（自分でコピーし直すと直せます: \(url.path)）" }
         guard st.st_mode & (S_IWGRP | S_IWOTH) == 0 else {
             let quoted = "'" + url.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
             return "自分以外が書き換えられるため動かしません（chmod go-w \(quoted) で直せます）"

@@ -25,6 +25,8 @@ final class AppEnvironment {
     let live: LiveTranscriptionWiring
     /// The live summary of each recording, fed by `live.confirmedFeeds()` (`runLiveSummary()`).
     let liveSummary: LiveSummaryScheduler
+    /// The suggestion plugins of each recording, fed by `live.confirmedFeeds()` and the live summary (`runSuggestions()`).
+    let suggestions: SuggestionScheduler
     /// The post-recording translation and the port the window uses (spec: transcript translation).
     let translation: TranslationService
     /// The translation while recording, fed by `live.confirmedFeeds()` (`runTranslation()`).
@@ -70,7 +72,7 @@ final class AppEnvironment {
     private init(environment: [String: String], paths: AppPaths, settings: SettingsStore, manifests: ManifestStore,
                  output: OutputFolderServices, session: RecordingSession, coordinator: AutoRecordCoordinator,
                  registry: DeviceRegistry, monitor: DeviceMonitor, queue: QueueHolder, wiring: AppWiring,
-                 live: LiveTranscriptionWiring, liveSummary: LiveSummaryScheduler, translation: TranslationService,
+                 live: LiveTranscriptionWiring, liveSummary: LiveSummaryScheduler, suggestions: SuggestionScheduler, translation: TranslationService,
                  liveTranslation: LiveTranslator, translationModels: TranslationModelInstaller,
                  translationRuntimeAvailable: Bool, crashRecovery: CrashRecovery,
                  catalog: EngineCatalog, models: ModelManager,
@@ -90,6 +92,7 @@ final class AppEnvironment {
         self.wiring = wiring
         self.live = live
         self.liveSummary = liveSummary
+        self.suggestions = suggestions
         self.translation = translation
         self.liveTranslation = liveTranslation
         self.translationModels = translationModels
@@ -207,6 +210,38 @@ final class AppEnvironment {
             questions: { await questions.pendingForModel($0) },
             markAsked: { id, ids in await questions.markAskedByModel(ids, in: id) }))
 
+        // 8b'. Suggestions from the person's plugins (spec 2026-12-21). Nothing runs while the plugins folder is missing.
+        let suggestionStore = SuggestionStore(paths: paths)
+        let suggestionLog = DiagnosticsLogFile(url: paths.suggestionsLogFile)
+        let pluginRunner = SuggestionPluginRunner()
+        let pluginFolder = SuggestionPluginFolder(url: paths.suggestionPluginsDirectory)
+        let suggestions = SuggestionScheduler(.init(
+            settings: { (try? await settings.load()) ?? AutoNoteCore.Settings() },
+            listing: { pluginFolder.load() },
+            meeting: { id in
+                (try? await manifests.load(id)).map { .init(id: id, startedAt: $0.startedAt, language: $0.language) }
+            },
+            run: { await pluginRunner.run($0, input: $1) },
+            save: { id, list in
+                do {
+                    try suggestionStore.save(list, for: id)
+                } catch {
+                    logger.error("suggestions not saved for \(id.rawValue, privacy: .public) (\(String(describing: type(of: error)), privacy: .public))")
+                }
+            },
+            keepFailedOutput: { id, plugin, run in
+                do {
+                    try suggestionStore.keepFailedOutput(run, plugin: plugin, for: id)
+                } catch {
+                    logger.error("a plugin's failed output not kept for \(id.rawValue, privacy: .public) (\(String(describing: type(of: error)), privacy: .public))")
+                }
+            },
+            log: { line in
+                suggestionLog.append(line)
+                logger.error("suggestions: \(line, privacy: .public)")
+            },
+            clock: SystemQueueClock()))
+
         // 8c. Translation (on-device only). The real runtime comes from `TranslationRuntimeFactory`, the one place
         // it is plugged in; without it every translation fails cleanly and the meeting screens offer nothing.
         let onDevice = TranslationRuntimeFactory.makeOnDevice()
@@ -246,6 +281,7 @@ final class AppEnvironment {
                 { e in if case .started(let id) = e { await questions.adoptDraft(into: id) } },
                 { await live.handle($0) },
                 { await liveSummary.handle($0) },
+                { await suggestions.handle($0) },
                 { await trigger.handle($0) },
                 { e in
                     for id in NoticeRelay.withdrawals(for: e) { await notifier.withdraw(id: id) }
@@ -281,7 +317,8 @@ final class AppEnvironment {
             liveSummary: liveSummary,
             questions: questions,
             translation: translation,
-            update: AppUpdatePort(updater: updater))
+            update: AppUpdatePort(updater: updater),
+            suggestions: suggestions)
         let model = AppModel(ports: ports)
         updater.model = model
         let recorderPort = ports.recorder, translationManager = translationModels.manager
@@ -313,7 +350,7 @@ final class AppEnvironment {
         return AppEnvironment(
             environment: environment, paths: paths, settings: settings, manifests: manifests, output: output,
             session: session, coordinator: coordinator, registry: registry, monitor: monitor, queue: queue,
-            wiring: wiring, live: live, liveSummary: liveSummary, translation: translation,
+            wiring: wiring, live: live, liveSummary: liveSummary, suggestions: suggestions, translation: translation,
             liveTranslation: liveTranslation, translationModels: translationModels,
             translationRuntimeAvailable: onDevice != nil, crashRecovery: crashRecovery, catalog: catalog,
             models: models,
@@ -360,6 +397,16 @@ final class AppEnvironment {
     /// Launch item 2: one live summary session per recording, until the app quits (AppDelegate cancels it).
     func runLiveSummary() async {
         await liveSummary.run(feeds: await live.confirmedFeeds())
+    }
+
+    /// Launch item 2: the suggestion plugins of each recording, until the app quits (AppDelegate cancels it, which kills
+    /// the ones running).
+    func runSuggestions() async {
+        let suggestions = suggestions, live = live, liveSummary = liveSummary
+        await withDiscardingTaskGroup { group in
+            group.addTask { await suggestions.follow(summaries: await liveSummary.updates()) }
+            group.addTask { await suggestions.run(feeds: await live.confirmedFeeds()) }
+        }
     }
 
     /// Launch item 2: the live translation of each recording (its live summary too), the post-recording translation

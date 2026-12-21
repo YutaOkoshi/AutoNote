@@ -25,11 +25,12 @@ import AutoNoteTestSupport
     // MARK: - Sections
 
     @Test func sectionsInOrderWithTitlesSymbolsAndDefaults() {
-        #expect(LiveSummarySection.allCases == [.now, .questions, .todos, .decisions])
-        #expect(LiveSummarySection.allCases.map(\.title) == ["いまの話題", "聞きたいこと", "宿題", "決定事項"])
-        #expect(LiveSummarySection.allCases.map(\.expandedByDefault) == [true, true, true, false])
+        #expect(LiveSummarySection.allCases == [.now, .suggestions, .questions, .todos, .decisions])
+        #expect(LiveSummarySection.allCases.map(\.title) == ["いまの話題", "提案", "聞きたいこと", "宿題", "決定事項"])
+        #expect(LiveSummarySection.allCases.map(\.expandedByDefault) == [true, true, true, true, false])
         #expect(LiveSummarySection.allCases.allSatisfy { !$0.symbol.isEmpty })
         #expect(LiveSummarySection.allCases.map(\.storageKey) == ["live_summary_section_now_expanded",
+                                                                  "live_summary_section_suggestions_expanded",
                                                                   "live_summary_section_questions_expanded",
                                                                   "live_summary_section_todos_expanded",
                                                                   "live_summary_section_decisions_expanded"])

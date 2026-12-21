@@ -1,14 +1,15 @@
 import Foundation
 
-/// The four parts of the live summary, top to bottom. Each one opens and closes on its own; the state is kept per
+/// The parts of the live summary, top to bottom; 提案 only shows with a suggestion plugin (`SuggestionPresentation`). Each one opens and closes on its own; the state is kept per
 /// section in the app's defaults (`storageKey`) and shared by the recording pane and the post-stop card.
 /// The old whole-card key `live_summary_card_collapsed` is no longer read.
 public enum LiveSummarySection: String, CaseIterable, Sendable {
-    case now, questions, todos, decisions
+    case now, suggestions, questions, todos, decisions
 
     public var title: String {
         switch self {
         case .now: "いまの話題"
+        case .suggestions: "提案"
         case .questions: "聞きたいこと"
         case .todos: "宿題"
         case .decisions: "決定事項"
@@ -19,13 +20,14 @@ public enum LiveSummarySection: String, CaseIterable, Sendable {
     public var symbol: String {
         switch self {
         case .now: "bubble.left"
+        case .suggestions: "lightbulb"
         case .questions: "questionmark.circle"
         case .todos: "checklist"
         case .decisions: "star"
         }
     }
 
-    /// The top three are open; 決定事項 is closed (its count still shows).
+    /// All but the last are open; 決定事項 is closed (its count still shows).
     public var expandedByDefault: Bool { self != .decisions }
 
     public var storageKey: String { "live_summary_section_\(rawValue)_expanded" }
@@ -93,15 +95,22 @@ public struct LiveSummaryPaneContent: Equatable, Sendable {
     public var updated: String?
     /// Whether a summary result exists (it decides 「（まだありません）」 versus 「（なし）」).
     public var hasResult: Bool
+    /// The section 「提案」; nil when it is not in `sections`.
+    public var suggestions: SuggestionSectionContent? = nil
+    /// The pane's own title and icon.
+    public var title = LiveSummaryPresentation.paneTitle
+    public var symbol = LiveSummaryPresentation.paneSymbol
 
     /// The faint line under a section with nothing to list; nil when it has content.
     public func placeholder(_ section: LiveSummarySection) -> String? {
         let empty: Bool = switch section {
         case .now: now == nil
+        case .suggestions: false   // says its own
         case .questions: questions.isEmpty
         case .todos: todoGroups.isEmpty
         case .decisions: decisions.isEmpty
         }
+        if section == .suggestions { return suggestions?.placeholder }
         guard empty else { return nil }
         if section == .questions || !hasResult { return LiveSummaryPresentation.notYet }
         return LiveSummaryPresentation.emptyItem
@@ -112,8 +121,14 @@ public struct LiveSummaryPaneContent: Equatable, Sendable {
         switch section {
         case .questions: questions.isEmpty ? nil : "\(questions.filter(\.asked).count) / \(questions.count)"
         case .decisions: hasResult ? "(\(decisions.count))" : nil
+        case .suggestions: suggestions?.badge
         case .now, .todos: nil
         }
+    }
+
+    /// The badge as VoiceOver reads it.
+    public func badgeValue(_ section: LiveSummarySection) -> String {
+        section == .suggestions ? suggestions?.badgeValue ?? "" : badge(section) ?? ""
     }
 }
 
@@ -141,6 +156,8 @@ public enum LiveSummaryLayout {
 public enum RecordingSummaryMode: Equatable, Sendable {
     /// The live summary pane, from the start of the recording.
     case sidePane
+    /// Summaries off, suggestions there: a side pane with 提案 and the questions.
+    case suggestionsPane
     /// Summaries off: only the questions, small, above the transcript (never sent to Claude).
     case questionsOnly
 }
@@ -148,6 +165,7 @@ public enum RecordingSummaryMode: Equatable, Sendable {
 /// The copy and the assembly of the live summary pane, its post-stop card and the questions draft.
 public enum LiveSummaryPresentation {
     public static let paneTitle = "ライブ要約"
+    public static let paneSymbol = "sparkles"
     public static let transcriptTitle = "文字起こし"
     public static let emptyItem = "（なし）"
     public static let notYet = "（まだありません）"
@@ -182,17 +200,25 @@ public enum LiveSummaryPresentation {
     }
 
     /// With summaries on, the pane shows from the start (it is where the questions are written). Off, only the
-    /// questions — unless results already exist (turned off mid-recording).
-    public static func recordingMode(liveSummaryEnabled: Bool, hasResult: Bool) -> RecordingSummaryMode {
-        liveSummaryEnabled || hasResult ? .sidePane : .questionsOnly
+    /// questions, next to the suggestions if there are any — unless results already exist (turned off mid-recording).
+    public static func recordingMode(liveSummaryEnabled: Bool, hasResult: Bool, hasSuggestions: Bool = false) -> RecordingSummaryMode {
+        liveSummaryEnabled || hasResult ? .sidePane : hasSuggestions ? .suggestionsPane : .questionsOnly
     }
 
-    /// The recording pane: all four sections, questions editable.
+    /// The recording pane: every section (提案 only when given), questions editable.
     /// `translation` is the live summary's (nil when hidden or none).
     public static func pane(state: LiveSummaryState?, status: LiveSummaryStatus, updated: String?,
-                            questions: [LiveQuestion], translation: SummaryTranslationDocument? = nil) -> LiveSummaryPaneContent {
-        content(sections: LiveSummarySection.allCases, state: state, questions: questions, editable: true,
-                status: statusText(status), updated: updated, translation: translation)
+                            questions: [LiveQuestion], translation: SummaryTranslationDocument? = nil,
+                            suggestions: SuggestionSectionContent? = nil) -> LiveSummaryPaneContent {
+        content(sections: LiveSummarySection.allCases.filter { $0 != .suggestions || suggestions != nil }, state: state,
+                questions: questions, editable: true, status: statusText(status), updated: updated, translation: translation,
+                suggestions: suggestions)
+    }
+
+    /// Summaries off, with a suggestion plugin: 提案 and the questions, under the title 提案.
+    public static func suggestionsPane(_ suggestions: SuggestionSectionContent, questions: [LiveQuestion]) -> LiveSummaryPaneContent {
+        content(sections: [.suggestions, .questions], state: nil, questions: questions, editable: true, status: nil,
+                updated: nil, suggestions: suggestions, titled: .suggestions)
     }
 
     /// The questions alone (summaries off while recording, or the draft before recording).
@@ -200,21 +226,29 @@ public enum LiveSummaryPresentation {
         content(sections: [.questions], state: nil, questions: questions, editable: true, status: nil, updated: nil)
     }
 
-    /// The post-stop card (processing, minutes missing): nil with neither a summary nor questions. Questions only
+    /// The post-stop card (processing, minutes missing): nil without a summary, questions and suggestions. Questions only
     /// toggle; their section shows only when there are some.
     public static func stored(state: LiveSummaryState?, questions: [LiveQuestion],
-                              translation: SummaryTranslationDocument? = nil) -> LiveSummaryPaneContent? {
-        guard state != nil || !questions.isEmpty else { return nil }
+                              translation: SummaryTranslationDocument? = nil,
+                              suggestions: SuggestionSectionContent? = nil) -> LiveSummaryPaneContent? {
+        guard state != nil || !questions.isEmpty || suggestions != nil else { return nil }
         let sections = LiveSummarySection.allCases.filter { s in
-            s == .questions ? !questions.isEmpty : state != nil
+            switch s {
+            case .questions: !questions.isEmpty
+            case .suggestions: suggestions != nil
+            case .now, .todos, .decisions: state != nil
+            }
         }
         return content(sections: sections, state: state, questions: questions, editable: false, status: nil, updated: nil,
-                       translation: translation)
+                       translation: translation, suggestions: suggestions,
+                       titled: state == nil && suggestions != nil ? .suggestions : nil)
     }
 
     private static func content(sections: [LiveSummarySection], state: LiveSummaryState?, questions: [LiveQuestion],
                                 editable: Bool, status: String?, updated: String?,
-                                translation: SummaryTranslationDocument? = nil) -> LiveSummaryPaneContent {
+                                translation: SummaryTranslationDocument? = nil,
+                                suggestions: SuggestionSectionContent? = nil,
+                                titled section: LiveSummarySection? = nil) -> LiveSummaryPaneContent {
         let now = state.map(\.now).flatMap { $0.isEmpty ? nil : $0 }
         let decisions = state?.decisions ?? []
         var c = LiveSummaryPaneContent(sections: sections, now: now, questions: questions.map(LiveQuestionRow.init),
@@ -222,6 +256,8 @@ public enum LiveSummaryPresentation {
                                        decisions: decisions,
                                        editable: editable, canAddQuestion: editable && questions.count < LiveQuestionList.limit,
                                        status: status, updated: updated, hasResult: state != nil)
+        c.suggestions = suggestions
+        if let section { (c.title, c.symbol) = (section.title, section.symbol) }
         c.nowTranslation = now.flatMap { translation?.translation(of: $0) }
         c.decisionTranslations = decisions.map { translation?.translation(of: $0) }
         return c
