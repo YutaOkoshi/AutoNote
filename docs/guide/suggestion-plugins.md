@@ -61,7 +61,7 @@ plugins/suggestions/
 ```
 
 - `utterances`: この会議で確定した発話の**全部**を、早い順に。会議が長くなると増えるので、外部のサービスや LLM へ送るときは `is_new` で絞ってください
-  - `is_new`: この Plugin が成功した回に、まだ渡していない発話。録音中に置いた Plugin の初回は全部 true、要約だけが変わって呼ばれた回は全部 false
+  - `is_new`: true は、まだこの Plugin に渡していないか、渡した回が失敗した発話。一度でも成功した回に渡したものは false。録音中に置いた Plugin の初回は全部 true、要約だけが変わって呼ばれた回は全部 false
   - `start`・`end`: 録音の開始からの秒数。`end` は null のことがある
   - `speaker`: `me`（自分）/ `other`（相手）/ `unknown`
 - `summary`: リアルタイム要約の最新の結果。まだ無いときと、要約をオフにしているときは null。`topic`（いまの話題）も null のことがある。`side` は宿題を引き受けた側で、`me` / `other` / `unknown`
@@ -128,21 +128,23 @@ plugins/suggestions/
 
 ```sh
 AN=/Applications/AutoNote.app/Contents/MacOS/autonote
-$AN dev suggest live.json                          # 置いてある Plugin を 1 回ずつ動かす
-$AN dev suggest live.json --plugins ./my-plugins   # 別のフォルダの中を動かす
+$AN dev suggest live.json                          # 置いてある Plugin のうち、スイッチを切っていないものを 1 回ずつ動かす
+$AN dev suggest live.json --plugins ./my-plugins   # 別のフォルダの中を全部動かす（1 つだけ試すとき）
 $AN dev suggest live.json --print-input > in.json  # Plugin に渡す JSON だけを見る
 ./suggest < in.json                                # 自分のスクリプトだけを動かす
 ```
 
+- 本物の Plugin が本当に動き、`live.json` の発話が全部渡ります。外部へ送る Plugin は、ここでも送ります
+- アプリと同じく、ターミナルだけで効く `PATH` や環境変数は渡しません（`.zprofile` は読みます）。最後の `./suggest < in.json` はターミナルの環境で動くので、これだけでは `PATH` の間違いに気づけません
 - 結果は JSON 1 行で出ます。Plugin が標準エラーに書いたものは、そのまま標準エラーに出ます。1 つも見つからない・失敗した Plugin があると終了コード 1 です
 - 要約も渡すなら `--summary live-summary.json`、辞書の置き換えも効かせるなら `--dictionary dictionary.md`（保存先の `_autonote/` にある）を足します
 - 2 回目以降の形を試すには、`in.json` の `is_new` や `previous_suggestions` を手で直して渡します
 
 ## 動かないとき
 
-録音中の画面の「提案」に ⚠ が出ます。録音・文字起こし・要約・議事録は、Plugin が失敗しても止まりません。
+見つかった Plugin が失敗すると、録音中の画面の「提案」に ⚠ が出ます。何も出ないときは、Plugin として見つかっていません（表の最後）。録音・文字起こし・要約・議事録は、Plugin が失敗しても止まりません。
 
-1. ⚠ の行を読む。終了コードと、標準エラーの最後の行が出ている
+1. ⚠ の行を読む。理由と、標準エラーに何か書いていればその最後の行が出ている
 2. 会議の後なら `~/Library/Application Support/AutoNote/logs/suggestions.log` を開く（設定の「ログを表示」）。時刻・会議 ID・Plugin・失敗の種類が 1 行ずつある
 3. その会議 ID のフォルダ `transcripts/<会議 ID>/suggestion-failures/<Plugin>/` に、最後に失敗した回の `stdout.txt` と `stderr.txt` がある（会議の中身を含みうる。会議を削除すると一緒に消える）
 
@@ -152,6 +154,9 @@ $AN dev suggest live.json --print-input > in.json  # Plugin に渡す JSON だ�
 | 1 行目に #!… のような指定がありません | 1 行目に `#!/usr/bin/env python3` などを足す |
 | 実行するファイルの名前を … に変えてください | フォルダの中のファイル名を `suggest`（拡張子なし）にする |
 | 自分以外が書き換えられるため動かしません | 出ている `chmod go-w …` を打つ |
+| 失敗しました（終了コード 127）、`not found`、`No such file or directory` | スクリプトの中のコマンドが見つからない（上の「動く環境」の `PATH`）か、1 行目の `#!` のパスの打ち間違い、改行が CRLF のどれか |
 | 返事を読めません: JSON ではありません | 標準出力に JSON 以外のものを書いていないか確かめる |
 | 時間切れ | `plugin.json` の `timeout_sec` を延ばす |
-| 「提案」が出ない | 設定 › Automations の「提案の Plugin」に名前があるか、スイッチが入っているかを見る |
+| 「リアルタイムの文字起こしが始まるのを待っています」のまま | Plugin は、リアルタイムの文字起こしが動いているときだけ呼ばれる。録音中の画面に文字が出ているかを見る |
+| 「提案」が出ず、設定 › Automations の「Plugin とみなさなかった項目」に名前がある | 1 ファイルなら、1 行目の `#!` と `chmod +x` を確かめる。フォルダなら、中に `suggest` という名前のファイルを置く |
+| 「提案」が出ず、設定の一覧に名前がある | スイッチが入っているかを見る |

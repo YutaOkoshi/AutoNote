@@ -325,3 +325,7 @@ live claude -p failed: failed (exit 1): There's an issue with the selected model
 - `no error text (stdout … bytes, …; stderr … bytes)` は `claude` が何も言わずに終わったとき（理由は分からない。出力の大きさだけが出る）
 - `live claude -p did not run: …` は、録音の途中で `claude` を起動できなくなったとき（設定 › 一般 の「コマンド」を確かめる）
 - ここに無い行や、直し方が分からない行は、その 1 行をそのまま issue に貼る（会議の内容と `claude_env` の値は入っていない）
+
+### 「提案」の Plugin が失敗した理由
+
+`~/Library/Application Support/AutoNote/logs/suggestions.log` に、時刻・会議 ID・Plugin・失敗の種類が 1 行ずつ残る（設定 › Automations の「ログを表示」）。直し方は [「提案」の Plugin の作り方](suggestion-plugins.md#動かないとき) を参照。

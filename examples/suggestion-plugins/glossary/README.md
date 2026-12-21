@@ -7,11 +7,10 @@
 
 ## 試す
 
-録音せずに、見本の入力で動かせます。JSON が 1 つ返れば準備は終わりです。
+録音せずに、見本の入力で動かせます。JSON が 1 つ返れば準備は終わりです。コマンドは、どれもこのリポジトリの一番上のフォルダで打ちます。
 
 ```sh
-cd examples/suggestion-plugins/glossary
-./suggest < sample-input.json
+examples/suggestion-plugins/glossary/suggest < examples/suggestion-plugins/glossary/sample-input.json
 ```
 
 ## 足す
