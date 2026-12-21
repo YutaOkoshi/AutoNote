@@ -20,11 +20,12 @@ enum DevCommands {
         case "models": return await DevModels.run(rest)
         case "summarize": return await DevSummarize.run(rest)
         case "live-summary": return await DevLiveSummary.run(rest)
+        case "suggest": return await DevSuggestCommand.run(rest)
         case "translate": return await DevTranslate.run(rest)
         case "update": return await DevUpdate.run(rest)
         default:
             return usageError([renderFixtureUsage, DevRecord.usage, DevImport.usage, DevAutoRecord.usage, DevDevices.usage,
-                               DevEngines.usage, DevTranscribe.usage, DevModels.usage, DevSummarize.usage, DevLiveSummary.usage, DevTranslate.usage, DevUpdate.usage].joined(separator: "\n"))
+                               DevEngines.usage, DevTranscribe.usage, DevModels.usage, DevSummarize.usage, DevLiveSummary.usage, DevSuggestArguments.usage, DevTranslate.usage, DevUpdate.usage].joined(separator: "\n"))
         }
     }
 

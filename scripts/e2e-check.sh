@@ -1278,6 +1278,27 @@ check_dev_live_summary_shape() {
     pass "consumed_through 85"
 }
 
+check_dev_suggest() {
+    CURRENT="09.5 dev suggest が見本の Plugin の提案を出し、壊れた Plugin は理由つきで exit 1"
+    command -v jq >/dev/null 2>&1 || { skip "jq が無い"; return; }
+    command -v python3 >/dev/null 2>&1 || { skip "python3 が無い"; return; }
+    cli_or_skip || return
+    local live="${WORK}/suggest-live.json" plugins="${WORK}/suggest-plugins" out="${WORK}/suggest.json" code
+    echo '{"engine":"fake","language":"ja","utterances":[{"start":5,"end":9,"speaker":"other","text":"SLA は 99.9% です","is_final":true}]}' >"${live}"
+    mkdir -p "${plugins}" && cp -R examples/suggestion-plugins/glossary "${plugins}/" && chmod -R go-w "${plugins}"
+    run_timeout 30 sh -c '"$1" dev suggest "$2" --plugins "$3" >"$4"' _ "${AUTONOTE_CLI}" "${live}" "${plugins}" "${out}"; code=$?
+    [[ ${code} -eq 0 ]] || { fail "見本: exit ${code}（期待 0）"; return; }
+    jq -e '.plugins[0].name == "用語集" and .plugins[0].ok and .plugins[0].suggestions[0].term == "SLA"' "${out}" >/dev/null \
+        || { LAST_LOG="${out}"; fail "見本の提案が違う: $(cat "${out}")"; return; }
+    printf '#!/bin/sh\nexit 3\n' >"${plugins}/broken.sh"; chmod 755 "${plugins}/broken.sh"
+    run_timeout 30 sh -c '"$1" dev suggest "$2" --plugins "$3" >"$4"' _ "${AUTONOTE_CLI}" "${live}" "${plugins}" "${out}"; code=$?
+    [[ ${code} -eq 1 ]] || { fail "壊れた Plugin: exit ${code}（期待 1）"; return; }
+    jq -e '(.plugins|length) == 2 and (.plugins[]|select(.plugin=="broken.sh")|.ok == false and (.error|contains("3")))
+           and (.plugins[]|select(.plugin=="glossary")|.ok)' "${out}" >/dev/null \
+        || { LAST_LOG="${out}"; fail "壊れた Plugin の理由が無いか、ほかの Plugin を巻き込んだ: $(cat "${out}")"; return; }
+    pass
+}
+
 check_dev_live_summary_accumulates() {
     CURRENT="09.2 dev live-summary の 2 回目が前回のリストと consumed_through を引き継ぐ"
     command -v jq >/dev/null 2>&1 || { skip "jq が無い"; return; }
@@ -1523,6 +1544,7 @@ CHECKS=(
     check_dev_live_summary_shape
     check_dev_live_summary_accumulates
     check_dev_live_summary_questions
+    check_dev_suggest
     check_dev_translate_shape
     check_dev_translate_fixed_target
     check_dev_translate_summaries

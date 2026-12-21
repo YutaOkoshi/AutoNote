@@ -1,0 +1,14 @@
+{
+  "protocol_version": 1,
+  "meeting": { "id": "20261221-1000-a1b2", "started_at": "2026-12-21T01:00:00.000Z", "language": "ja" },
+  "utterances": [
+    { "start": 3.2, "end": 6.0, "speaker": "me", "text": "相見積もりを取りましょう", "is_new": false },
+    { "start": 12.4, "end": 15.1, "speaker": "other", "text": "SLA は 99.9% です", "is_new": true }
+  ],
+  "summary": {
+    "topic": "保守契約の条件",
+    "decisions": ["契約は 1 年"],
+    "todos": [{ "text": "見積もりを送る", "owner": null, "side": "me" }]
+  },
+  "previous_suggestions": []
+}

@@ -45,7 +45,7 @@
 - G6. 固有名詞の辞書で認識精度と表記を改善できる
 - G7. CLI から開始・停止・状態取得・議事録取得ができる
 - G8. Intel Mac と Apple Silicon Mac の両方で動く
-- G9. 音声はローカルから出ない。外部へ送られるのは、議事録生成のために Claude Code へ渡す文字起こしテキスト（全文）のみ
+- G9. 音声はローカルから出ない。AutoNote が外部へ送るのは、議事録生成のために Claude Code へ渡す文字起こしテキスト（全文）のみ。利用者が置いた「提案」の Plugin と登録した Automations が送るものは、それぞれの中身による（[提案の Plugin](2026-12-21-suggestion-plugins-design.md)）
 - G10. 議事録ができたら、利用者が決めたコマンドを自動で実行できる（Automations）
 
 ### 2.2 非ゴール（作らない）
@@ -564,6 +564,7 @@ graph LR
 |---|---|
 | `~/Library/Application Support/AutoNote/settings.json` | 機種依存: 出力フォルダのパス、`claude` のパス、エンジンと モデルの選択、ショートカット、ログイン時起動 |
 | `~/Library/Application Support/AutoNote/automations.json` | Automations の定義（第 14 章）。任意のコマンドを実行する設定なので Vault には置かない |
+| `~/Library/Application Support/AutoNote/plugins/suggestions/` | 会議中の「提案」を作る Plugin（[設計](2026-12-21-suggestion-plugins-design.md)）。実行するファイルそのものなので、同じ理由で Vault には置かない |
 | `<出力フォルダ>/_autonote/` | 持ち運ぶもの: 辞書、プロンプト、frontmatter テンプレート、登録済み機材 |
 
 別 Mac では出力フォルダを指すだけで辞書・プロンプト・機材登録が引き継がれる。2 台で同じフォルダを同時に使うことは想定しない（利用者の判断）ので、同時書き込みの排他は作らない。ただし会議一覧の正は Vault 内のファイル（frontmatter）とし、`_index.md` は Vault を走査して再生成できるようにする ［私の判断。引っ越し後やファイルを手で消した後でも一覧が復元できるため］。そのため frontmatter に会議 ID（`autonote_id`）を必ず含める。

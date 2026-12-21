@@ -77,7 +77,7 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 
 ## リポジトリ構成
 
-- `Sources/AutoNoteCore`: 録音・文字起こし・議事録生成・Vault 書き出し・IPC・Automations などの中核ロジック（UI なし）
+- `Sources/AutoNoteCore`: 録音・文字起こし・議事録生成・Vault 書き出し・IPC・Automations・「提案」の Plugin などの中核ロジック（UI なし）
 - `Sources/AutoNoteApp`: SwiftUI のメニューバーアプリ（メインウィンドウ、設定、ホットキー、通知、ログイン項目）
 - `Sources/autonote`: 同梱の CLI。公開コマンドと、開発用の `autonote dev ...`
 - `Sources/AutoNoteTestSupport`: テストと `autonote dev` が使う偽物（音声デバイス・時計・ディスク・whisper など）とフィクスチャの読み込み
@@ -96,7 +96,8 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 - 機種とモデルの相性（重すぎるモデルの警告）の判定規則は `Sources/AutoNoteCore/Transcription/WhisperModelFit.swift`、機種の値（物理コア・メモリ）と確定版のスレッド数の自動計算は `MachineProfile.swift` の 1 か所に置く。文言は `Presentation/FitWarningPresentation.swift`。規則を変えたら [利用者ガイドの 9 節](guide/getting-started.md) の表も直す
 - 署名は自己署名の `AutoNote Dev`、Bundle ID は `com.yutaokoshi.autonote`。どちらも `scripts/config.sh` が唯一の定義（`AUTONOTE_BUNDLE_ID` と `AUTONOTE_CERT_NAME`。`build-app.sh`・`e2e-check.sh`・`make-dev-cert.sh` などがここを読む。変えるときはここだけを直す）。App Sandbox なし、Hardened Runtime なし
 - 音声・文字起こし・議事録・個人の機材識別子をコミットしない。フィクスチャは架空のデータで作る
-- 音声はローカルから出さない。外部に渡すのは `claude -p` への文字起こしテキストだけ
+- 音声はローカルから出さない。AutoNote が外部に渡すのは `claude -p` への文字起こしテキストだけ（利用者が置いた「提案」の Plugin・Automations が送るものは、それぞれの中身による）
+- 「提案」の Plugin との約束（標準入力と標準出力の JSON）は `Sources/AutoNoteCore/Suggestions/SuggestionProtocol.swift` の 1 か所に置く。キーを足すだけなら版を上げず、消す・意味を変えるときに `SuggestionProtocol.version` を上げる。変えたら [作り方の文書](guide/suggestion-plugins.md) と見本も直す
 - `claude` の起動（引数と子プロセスの環境変数）は `Sources/AutoNoteCore/Minutes/ClaudeLaunch.swift` の 1 か所で組み立てる。議事録とリアルタイム要約は設定の `claude_args` と `claude_env` を、ログイン確認（`claude auth status`）は `claude_env` だけをここで足す
 - TDD で進める（失敗するテストを書く → 実装する → 通す）。ハードウェアが要る部分だけ手動で確認する
 - テストの合否を実時間で決めない（CI の並列実行では全テストが 20〜40 秒止まることがある）。条件が成り立つまで待ち、待ちの上限は `testPatience`（終わらない待ちを切るための長さで、速さの基準ではない）。「N 秒以内に戻る」は、止まる側の偽物を `BlockingHold` で止めたまま戻ったことで見る。時計で決まる動き（マイクの復旧は `StepClock`、システム音声は `FakeHostClock`）は、テストが時計を進めて見る。子プロセスを本当に止めるテストは、経過時間の上限ではなく終わり方（どのシグナルで終わったか）で見る。待ちが `testPatience`（120 秒）を使い切ったテストは、負荷ではなく本当の失敗（条件が成り立たなかった）なので、再実行で済ませずに原因を見る。失敗の行に、どの待ちが時間切れになったかが出る（`waitUntil`・`settle`・`StepClock`）。実時間や実機の状態にまだ頼るテストは 2 つ: `cancellationAfterTimeoutStillThrowsCancellationError`（200 ms の時間切れの 1 秒後にキャンセルする。負荷で時間切れが 1 秒より遅れると、狙った経路を通らないまま通る）と `systemDiskSpaceReadsTheNearestExistingDirectory`（実機の空き容量を読む）
@@ -121,6 +122,7 @@ autonote dev models list|download <name>|delete <name> [--data <dir>]
 autonote dev summarize --fake <transcript.json> --out <dir> [--minutes <minutes.json>] [--fail-summary] [--claude]
   (--minutes is required unless --fail-summary or --claude is given)
 autonote dev live-summary <live.json> [--state <state.json>] [--questions <questions.json>] [--claude]
+autonote dev suggest <live.json> [--summary <live-summary.json>] [--dictionary <dictionary.md>] [--plugins <dir>] [--print-input]
 autonote dev translate <transcript.json> [--target auto|ja|en] [--model <gguf>] [--minutes <minutes.json>] [--live-summary <live-summary.json>]
   (without --model: the deterministic fake, "EN: <text>" / "JA: <text>"; --model needs the on-device llama.cpp runtime;
    --minutes / --live-summary also translate the summary's texts into the opposite of its language, or the fixed target)

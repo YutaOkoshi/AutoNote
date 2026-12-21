@@ -9,6 +9,7 @@ macOS のメニューバーに常駐して会議を録音し、手元で文字�
 - 文字起こしは Mac の中で行う。録音中は Apple の音声認識（SpeechTranscriber / DictationTranscriber）でリアルタイムに流し、止めたあとに whisper.cpp で精度の高い確定版を作る（whisper のモデルを取得していないときは、確定版も Apple の音声認識で作る）
 - 確定版の文字起こしから、手元の Claude Code（`claude -p`）が 要約・出席者・議題・決定事項・アクション（優先度付き）・質問・締め切り・リスク・構成図などを持つ議事録を作る
 - 録音中にリアルタイム要約を出せる（設定でオンにしたとき）
+- 自分のスクリプトを Plugin として置くと、会議中の単語や話題についての「提案」を録音画面に出せる（[作り方](docs/guide/suggestion-plugins.md)）
 - 文字起こしを Mac の中で翻訳し、各行に訳文を併記できる（日本語 ↔ 英語。設定でオンにしたとき。Preferred Networks の PLaMo 3 Translate を使う。Built with PLaMo）。ライブ要約と議事録は会議の言語で作り、できた要約も同じように訳して各項目の下に併記する
 - 議事録は 1 会議 1 ファイルの Markdown で、Obsidian などの Vault のフォルダに保存する。Claude Code がフォルダを読んで「先月決まったこと」に答えられる形にしてある
 - 登録した会議用のマイク機材をつなぐと録音が始まり、外すと止まる
@@ -17,9 +18,10 @@ macOS のメニューバーに常駐して会議を録音し、手元で文字�
 ## プライバシー
 
 - 音声はこの Mac から出ない。録音・文字起こしはすべてローカルで行う
-- 外に渡るのは、議事録（とリアルタイム要約）を作るために Claude Code（`claude -p`）へ渡す文字起こしのテキストだけ（リアルタイム要約がオンのときは、書いておいた「聞きたいこと」も）
+- AutoNote が外に渡すのは、議事録（とリアルタイム要約）を作るために Claude Code（`claude -p`）へ渡す文字起こしのテキストだけ（リアルタイム要約がオンのときは、書いておいた「聞きたいこと」も）
 - 翻訳は Mac の中だけで行い、文字起こしも訳文も外に送らない。通信するのは、翻訳モデルを Hugging Face からダウンロードするときだけ
 - 自動アップデート（既定オン、設定の「一般 › アップデート」で切れる）は 1 日に 1 回 GitHub に最新版を問い合わせ、新しい版があればダウンロードする。送るのは通常の HTTP 要求だけ
+- 自分で置いた「提案」の Plugin と、自分で登録した Automations には、発話や議事録を渡す。それらが外へ送るかどうかは、それぞれの中身による
 - 根拠: [要件書](docs/superpowers/specs/2026-10-24-autonote-design.md) のゴール G9
 
 ## 動作環境
@@ -54,6 +56,7 @@ macOS のメニューバーに常駐して会議を録音し、手元で文字�
 |---|---|
 | [利用者ガイド](docs/guide/getting-started.md) | 起動から最初の議事録ができるまでと、うまくいかないときの対処を画面つきで説明する |
 | [利用者リファレンス](docs/guide/reference.md) | CLI のコマンド、Automations、ショートカット、通知、ログイン時起動 |
+| [「提案」の Plugin の作り方](docs/guide/suggestion-plugins.md) | 会議中の提案を出すスクリプトの置き方、入出力の JSON、試し方、動かないときの調べ方 |
 | [開発者ガイド](docs/development.md) | ビルド・テスト・E2E、リポジトリ構成、開発の約束事、CI とリリース |
 | [要件書](docs/superpowers/specs/2026-10-24-autonote-design.md) | 目的、ゴールと非ゴール、録音・文字起こし・議事録・保存形式の設計全体 |
 | [初回起動から議事録が開くまで](docs/superpowers/specs/2026-10-27-first-run-to-minutes-design.md) | 準備カード、空状態、失敗の説明など初回体験の設計 |
@@ -62,6 +65,7 @@ macOS のメニューバーに常駐して会議を録音し、手元で文字�
 | [要約を右ペインに置き「聞きたいこと」を足す](docs/superpowers/specs/2026-11-14-live-summary-side-pane-design.md) | 上の表示と入出力を置き換えた設計 |
 | [文字起こしを端末内で翻訳する](docs/superpowers/specs/2026-11-14-transcript-translation-design.md) | PLaMo 3 Translate で各行に訳文を併記する機能の設計 |
 | [要約の翻訳](docs/superpowers/specs/2026-11-19-summary-translation-design.md) | ライブ要約と議事録を会議の言語で作り、端末内で訳して併記する設計 |
+| [会議中の提案を Plugin から受け取る](docs/superpowers/specs/2026-12-21-suggestion-plugins-design.md) | 録音中の「提案」と、Plugin との約束の設計 |
 
 調査記録（`docs/superpowers/research/`）:
 
