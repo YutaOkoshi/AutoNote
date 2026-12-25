@@ -17,53 +17,26 @@ struct ProcessingDetailView: View {
 
     var body: some View {
         let stage = queueItem?.stage ?? ""
-        VStack(spacing: 0) {
+        let id = MeetingID(rawValue: row.id)
+        ProcessingDetailLayout(
+            title: row.title,
+            heading: ProcessingPresentation.heading(stage: stage),
+            engineNote: ProcessingPresentation.engineNote(stage: stage, model: model.readiness.model),
+            progress: queueItem?.progress,
+            progressLabel: row.progressLabel ?? row.state.displayText(progressLabel: nil),
+            loadError: loadError,
+            lines: lines,
+            // The translations made while recording, until the final translation replaces them.
+            translations: TranslationPresentation.liveTranslations(lines, translation.live, shown: model.translationShown)
+        ) {
             if queueItem?.notBefore != nil {
                 FailureBand(env: env, model: model, shell: shell, row: row, item: queueItem)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text(row.title).font(.title3.bold())
-                HStack {
-                    Text(ProcessingPresentation.heading(stage: stage)).font(.headline)
-                    Spacer()
-                    if let note = ProcessingPresentation.engineNote(stage: stage, model: model.readiness.model) {
-                        Text(note).font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if let progress = queueItem?.progress {
-                    ProgressView(value: progress)
-                } else {
-                    ProgressView().progressViewStyle(.linear)
-                }
-                Text(row.progressLabel ?? row.state.displayText(progressLabel: nil))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(12)
-            Divider()
-            Text(ProcessingPresentation.explainer)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(12)
-            StoredLiveSummary(model: model, id: MeetingID(rawValue: row.id), stored: stored,
-                              storedSuggestions: storedSuggestions,
+        } card: {
+            StoredLiveSummary(model: model, id: id, stored: stored, storedSuggestions: storedSuggestions,
                               translation: translation.liveSummary)
-            TranslationControls(model: model, id: MeetingID(rawValue: row.id), translation: translation)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
-            if let loadError {
-                ContentUnavailableView("文字起こしを読めませんでした", systemImage: "doc.questionmark", description: Text(loadError))
-                    .frame(maxHeight: .infinity)
-            } else if lines.isEmpty {
-                ContentUnavailableView("リアルタイムの文字起こしはありません", systemImage: "text.alignleft")
-                    .frame(maxHeight: .infinity)
-            } else {
-                // The translations made while recording, until the final translation replaces them.
-                LiveTranscriptView(lines: lines, follows: false,
-                                   translations: TranslationPresentation.liveTranslations(
-                                       lines, translation.live, shown: model.translationShown))
-            }
+        } controls: {
+            TranslationControls(model: model, id: id, translation: translation)
         }
         .task(id: row.id) { await load() }
         .task(id: TranslationLoadKey(id: row.id, revision: model.translationRevisions[MeetingID(rawValue: row.id)] ?? 0)) {
@@ -103,5 +76,66 @@ struct ProcessingDetailView: View {
     private static func dictionary(_ env: AppEnvironment) async -> DictionaryFile {
         guard let data = try? await env.output.portable().read(.dictionary) else { return .default }
         return DictionaryFile.parse(String(decoding: data, as: UTF8.self)).dictionary
+    }
+}
+
+/// The processing screen's arrangement, apart from the model: the band, the progress, the explainer, the stored live
+/// summary card, the translation controls and the transcript. `scripts/layout-check.sh` lays it out with made-up
+/// content (`LayoutCheck`), so a change here is checked the same way as the screen.
+struct ProcessingDetailLayout<Band: View, Card: View, Controls: View>: View {
+    let title: String
+    let heading: String
+    let engineNote: String?
+    let progress: Double?
+    let progressLabel: String
+    let loadError: String?
+    let lines: [LiveLine]
+    let translations: [String?]
+    @ViewBuilder let band: Band
+    @ViewBuilder let card: Card
+    @ViewBuilder let controls: Controls
+
+    var body: some View {
+        VStack(spacing: 0) {
+            band
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.title3.bold())
+                HStack {
+                    Text(heading).font(.headline)
+                    Spacer()
+                    if let engineNote {
+                        Text(engineNote).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let progress {
+                    ProgressView(value: progress)
+                } else {
+                    ProgressView().progressViewStyle(.linear)
+                }
+                Text(progressLabel)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(12)
+            Divider()
+            Text(ProcessingPresentation.explainer)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+            card
+            controls
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            if let loadError {
+                ContentUnavailableView("文字起こしを読めませんでした", systemImage: "doc.questionmark", description: Text(loadError))
+                    .frame(maxHeight: .infinity)
+            } else if lines.isEmpty {
+                ContentUnavailableView("リアルタイムの文字起こしはありません", systemImage: "text.alignleft")
+                    .frame(maxHeight: .infinity)
+            } else {
+                LiveTranscriptView(lines: lines, follows: false, translations: translations)
+            }
+        }
     }
 }
