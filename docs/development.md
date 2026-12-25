@@ -32,6 +32,7 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 - Bluetooth ヘッドセットの実機確認: `scripts/bt-verify.sh --bt-name <名前の一部>`。ヘッドセットの切断・接続（blueutil）、一時プロファイルの Chrome で鳴らすトーンや WebRTC のループバック、独立したタップでの計測を、人の手なしで回す。修正前と修正後のビルドを比べられる。入力・出力が動作中なら始めない。結果は `summary.md`・`results.json`。修正は v0.7.0 で main に入ったので、既定の探し方でも `--build-before` でも修正前のビルドは得られない。修正前と比べるなら v0.7.0 より前のコミットを自分でビルドして `--before-app` で渡し、修正後だけを見るなら `--plan baseline,verify` を使う（既定の計画のままだと `✗ before app missing` で止まり、`--dry-run` も安全条件の表示まで進まない）。実機の実行は、待機中の `/Applications` の AutoNote を実験の間だけ終了して、終わったら起動し直す（録音中なら始めない）。`--dry-run` は何も起動・終了せず、足りない前提（修正前・修正後のアプリなど）を表示するだけで終了コード 0 を返す。`scripts/e2e-check.sh` の項目 17 は、構文・計測プログラムのコンパイル・`--dry-run` だけを見る
 - CI と同じ .app を手元で作るなら `AUTONOTE_BUILD_ARCHS="arm64 x86_64" AUTONOTE_CODESIGN_IDENTITY=- scripts/build-app.sh release`（`AUTONOTE_BUILD_ARCHS` を付けなければホストのアーキテクチャだけ、`AUTONOTE_CODESIGN_IDENTITY` を付けなければ `AutoNote Dev` で署名）
 
+- メインウィンドウの配置の確認: `scripts/layout-check.sh [--quick] [--seeds N] [--app <AutoNoteApp>]`。ビルドしたアプリ本体を `AUTONOTE_LAYOUT_CHECK=processing|recording|cap` で起動し、画面に出さないウィンドウ（前面に出さない `NSWindow`）の中で、後処理中・録音中の画面を数百通りの大きさとスクロールバーの形（`AppleShowScrollBars` の `Always` と `WhenScrolling`）で配置し直す。配置が 8 秒以上終わらない（メインスレッドの見張りが気づく）か、サイドバーと詳細の幅の和がウィンドウを超える（詳細の幅が戻らない）と FAIL。データ領域・マイク・メニューバーには触らないので、インストール済みの AutoNote が動いていても回せる。`--app` を省くと `swift build --product AutoNoteApp` でビルドしたものを使う。`scripts/e2e-check.sh` の項目 19 が `--quick` で回す。配置のために「測った大きさを `@State` に書き戻す」（`onGeometryChange` で幅や高さを状態に入れて、それで `.frame` を決める）作りを入れたら、このスクリプトで確かめる（2026-11-01 の落ちる不具合と、外部ディスプレイを外した後に固まった不具合が、どちらもこの作りだった）
 - 「録音中に Zoom を開くと固まる」の切り分け: `scripts/zoom-hang-check.sh [--mode tap|idle|recording]`。Zoom を起動せず、試験プログラム（`scripts/zoom-hang-probe.swift`）が AutoNote の役と別のアプリの役をして、あとから開いたマイクの開始が時間切れになるかを計る。`--mode tap` は内蔵マイクだけで、システム音声の tap の auto-start の有無を比べる（音を出しているプロセスがあると比べられない。そのときは判定にそう出る）。起きた Mac で回す手順と結果の読み方は [zoom-hang-check.md](zoom-hang-check.md)
 
 ### `AUTONOTE_DATA_DIR`
@@ -54,6 +55,13 @@ AutoNote をソースからビルドし、テストし、変更を入れるた�
 - 「診断データを集める…」と `autonote diagnose` は `DiagnosticsCollector`。集めるコマンドを足すときは `steps(processes:audioClients:folder:)` に足し、ほかのプロセスの引数や会議の中身が入らないことを確かめる。どの手順にも時間の上限を付ける（止まっている最中に集めるためのものなので）。`sample` を時間切れで終わらせたあと、対象のプロセスが止められたままにならないかは確かめていない（`sample` の上限は 30 秒で、ふつうは 6 秒ほどで終わる）
 - 会議アプリ（`MeetingAppWatch.bundleIDs`）の起動と終了、録音の開始時に動いているものとその起動時刻は `MeetingAppWatch` が書く。順番（どちらが先に動いていたか、どちらを先に終了したか）を、起きた人に聞かずにログから読むためのもの
 - テストでは `AudioLog.install` を呼ばないかぎりファイルは作られない
+
+### メインスレッドの止まりとウィンドウの変化もファイルに書く
+
+画面が固まったときに、どの画面で・どの大きさで・どの画面（ディスプレイ）の上で止まったかを、持ち主が渡す `audio.log` から読むためのもの。どちらも `AudioLog` で書く。
+
+- `MainThread` カテゴリ: `MainThreadWatchdog`（`Sources/AutoNoteCore/Diagnostics`）が 1 秒ごとにメインキューへ空の仕事を送り、10・60・300 秒たっても走らないと `main thread has not run for N s (detail: …; window: …)` を `error` で書く（止まりごとに各しきい値で 1 回）。走り直すと `main thread ran again after N s`。送っている仕事は常に 1 つだけなので、止まっている間に溜まらない
+- `MainWindow` カテゴリ（`WindowLog`）: 起動時の画面の数・大きさ・倍率とスクロールバーの形、画面の構成の変化（`didChangeScreenParameters`）、スクロールバーの形の変化、メインウィンドウを開いた・閉じた・大きさが変わった（0.5 秒まとめて 1 行）・別の画面へ移った・倍率が変わった、詳細に出している画面の種類（`recording`・`processing`・`minutes <会議 ID>` など）。会議の題名・参加者の名前は書かない（`WindowTrail` が組む文は種類と会議 ID だけ）。止まりの行の括弧の中は、この最後の値（`WindowTrail.shared.summary`）
 
 ### 使われなかった設定値・ライブ要約の失敗・ライブの復号の遅れをログで読む
 
@@ -137,6 +145,7 @@ autonote dev translate <transcript.json> [--target auto|ja|en] [--model <gguf>] 
 | `build-whisper-xcframework.sh` | `tools/whisper.cpp`（v1.9.5）と `tools/llama.cpp`（b12359）を 1 つの ggml でビルドし、`tools/whisper.xcframework` を作る（x86_64 は AVX2 付き、arm64 は Metal・Core ML） |
 | `make-dev-cert.sh` | 自己署名の証明書 `AutoNote Dev` をログインキーチェーンに作り、コード署名用に信頼する（冪等） |
 | `e2e-check.sh` | E2E の動作確認 |
+| `layout-check.sh` | メインウィンドウの配置が 1 回で決まるか（固まらない・幅が戻る）を、画面に出さないウィンドウで確かめる（上の「ビルド・テスト・E2E」） |
 | `tcc-check.sh` | マイク・システム音声録音などの許可（TCC）の持続と許可なしの挙動を、手順を自動化して記録する。終了・操作するのは `build/AutoNote.app` から起動したプロセスだけ。別の場所の AutoNoteApp（インストール済みのアプリなど）が動いていると、何もせずに終了コード 3 で止まる（録音中・後処理中でないのを確かめて自分で終了し、終わったら起動し直す）。`audio-persist` の初回と `--reset`、`dictation` は `tccutil reset` を実行する。許可は Bundle ID 単位なので、インストール済みの AutoNote の許可も消え、許可し直すまでシステム音声の録音・音声認識が使えない |
 | `setup-whisper.sh` | whisper.cpp を `tools/whisper.cpp` に clone してビルドし、ベンチ用のモデルを取る |
 | `make-sample-audio.sh` | ベンチ用のサンプル音声を `scripts/samples/*.txt` から合成して `tools/samples/` に置く |
