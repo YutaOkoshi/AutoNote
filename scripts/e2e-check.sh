@@ -867,6 +867,17 @@ check_bt_verify_script() {
     LAST_LOG=""; pass "--dry-run が挙げた不足: ${lacking:-なし}（実機の Bluetooth での実行は scripts/bt-verify.sh --bt-name <名前の一部> --plan baseline,verify。修正前との比較は --before-app）"
 }
 
+check_layout_check() {
+    CURRENT="19. scripts/layout-check.sh（画面に出さないウィンドウで、後処理中・録音中の画面がループせず、列がウィンドウに収まる）"
+    local bin="${APP}/Contents/MacOS/AutoNoteApp"
+    [[ -x "${bin}" ]] || { skip "build/AutoNote.app が無い（scripts/build-app.sh で作る）"; return; }
+    local code
+    run_timeout 1800 scripts/layout-check.sh --app "${bin}" --quick --out "${WORK}/layout-check" </dev/null; code=$?
+    [[ ${code} -eq 0 ]] || { fail "layout-check が exit ${code}（FAIL の行は ${LAST_LOG}）"; return; }
+    local summary; summary="$(grep -E '^layout-check:' "${LAST_LOG}" | tail -1)"
+    LAST_LOG=""; pass "${summary:-すべて PASS}"
+}
+
 check_render_fixture() {
     CURRENT="01.1 render-fixture が golden と一致"
     cli_or_skip || return
@@ -1527,6 +1538,7 @@ CHECKS=(
     check_fake_transcript
     check_claude_probe_files
     check_bt_verify_script
+    check_layout_check
     check_render_fixture
     check_render_fixture_detects_diff
     check_dev_record

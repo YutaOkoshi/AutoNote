@@ -21,6 +21,9 @@ struct MainWindow: View {
             }
         }
         .background {
+            WindowLogAttachment().frame(width: 0, height: 0)
+        }
+        .background {
             Color.clear
                 .onAppear { shell.isMainWindowOpen = true }
                 .onDisappear {
@@ -120,6 +123,7 @@ private struct MainWindowContent: View {
             }
         }
         .frame(minWidth: 820, minHeight: 520)
+        .onChange(of: detailTrail, initial: true) { WindowLog.shared.detail(detailTrail) }
         // A stop selects the stopped meeting unless the open editor holds unsaved edits (GUI #8).
         .onAppear { model.hasUnsavedEdits = { [unsaved] in unsaved.hasUnsavedEdits } }
         .toolbar {
@@ -191,6 +195,22 @@ private struct MainWindowContent: View {
 
     private func isPresented<T>(_ value: Binding<T?>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    /// What `detail` shows, for the log: the kind of screen and the meeting's ID (never its title).
+    private var detailTrail: String {
+        if let row = selectedRow {
+            let kind = switch row.state {
+            case .recording: "recording"
+            case .processing, .recorded: "processing"
+            case .tooShort: "too short"
+            case .transcriptOnly, .failed: "minutes missing"
+            case .minutesGenerated: "minutes"
+            }
+            return WindowTrail.detail(kind, meeting: row.id)
+        }
+        if [.recording, .paused, .grace].contains(model.recorder.state) { return WindowTrail.detail("recording (none selected)") }
+        return WindowTrail.detail(model.meetings.isEmpty ? "empty" : "none selected")
     }
 
     @ViewBuilder private var detail: some View {
