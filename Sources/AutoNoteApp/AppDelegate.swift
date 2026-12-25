@@ -357,9 +357,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startMainThreadWatchdog() {
         let log = AudioLog(category: "MainThread")
         let w = MainThreadWatchdog(onStall: { waited in
-            // The summary is what the main thread last wrote; the screens are read now (they may have changed since).
+            // The summary is what the main thread last wrote. The screens are read now (they may have changed since),
+            // on a line of their own after it: if that read waits on the window server, the stall is already written.
+            log.error("main thread has not run for \(Int(waited)) s (\(WindowTrail.shared.summary))")
             let screens = WindowTrail.screens(WindowTrail.currentScreens())
-            log.error("main thread has not run for \(Int(waited)) s (\(WindowTrail.shared.summary); screens now: \(screens))")
+            log.notice("main thread has not run for \(Int(waited)) s: screens now: \(screens)")
         }, onRecover: { waited in
             log.notice("main thread ran again after \(String(format: "%.1f", waited)) s")
         })
