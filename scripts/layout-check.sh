@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
 # レイアウトのループの確認。アプリの本物の画面（後処理中の画面・録音中の画面）を、作り物の内容で、画面に出さない
-# ウィンドウ（一度も前に出さない NSWindow）に置き、大きさ・内容・スクロールバーの種類を変えながら配置させる。
-# 録音・マイク・データ領域・メニューバーには触らない（アプリは AUTONOTE_LAYOUT_CHECK が付くと起動の手順に入らない）。
+# ウィンドウ（一度も前に出さない NSWindow）に置き、大きさと内容を変えながら配置させる。
+# 録音・マイク・データ領域・メニューバー・アプリの設定（defaults）には触らない（アプリは AUTONOTE_LAYOUT_CHECK が付くと起動の
+# 手順に入らない。スクロールバーの種類は起動引数で渡し、プロセスが終われば残らない）。
 #
-# 使い方: scripts/layout-check.sh [--app <AutoNoteApp の実行ファイル>] [--seeds N] [--quick]
+# 使い方: scripts/layout-check.sh [--app <AutoNoteApp の実行ファイル>] [--seeds N] [--stall S] [--out DIR] [--quick]
 #   --app     確かめる実行ファイル（既定: swift build --product AutoNoteApp の成果物。build/AutoNote.app の
 #             Contents/MacOS/AutoNoteApp も渡せる）
 #   --seeds   場面ごとに変える乱数の種の数（既定 3。--quick は 1）
 #   --stall   メインスレッドが戻らないのを失敗とみなす秒数（既定 8）
+#   --out     各回の出力を残すフォルダ（既定: 一時フォルダ）
 #
 # 場面（Sources/AutoNoteApp/LayoutCheck.swift）:
 #   cap         上限つきのスクロール領域（ライブ要約のカード・聞きたいこと）が、短い内容では内容の高さ、長い内容では上限になる
-#   processing  後処理中の画面。大きいディスプレイから小さいディスプレイへ移るような大きさの変化、カードの長さ、
-#               スクロールバーの種類の切り替え（旧式 ⇄ オーバーレイ型）
-#   recording   録音中の画面の 3 つの並べ方。行が届き、要約が変わり、ウィンドウの大きさが変わる（2026-11-01 のループ）
+#   processing  後処理中の画面。大きいディスプレイから小さいディスプレイへ移るような大きさの変化（111 通り）と、カードの長さ
+#   recording   録音中の画面の並べ方（聞きたいことが上、ライブ要約が横か上）。行が届き、要約が変わり、ウィンドウの大きさが変わる（2026-11-01 のループ）
 # processing と recording は、旧式スクロールバー（-AppleShowScrollBars Always）とオーバーレイ型（WhenScrolling）の両方で回す。
+# 1 回の途中でスクロールバーの種類を変えることはしない（AppKit は起動時に読むだけで、途中の変化は確かめられない）。
 #
 # 失敗とみなすもの: メインスレッドが --stall 秒戻らない（ループ）、サイドバーと詳細欄の幅の合計がウィンドウより広い
-# （測った幅が自分の最小幅に戻っている）、上限つきのスクロール領域の高さが違う、異常終了（AppKit のレイアウト回数の上限の例外など）。
-# 結果は 1 行ずつ。FAIL が 1 つでもあれば終了コード 1。各回の出力は --out（既定: 一時フォルダ）に残す。
+# （測った幅が自分の最小幅に戻っている）、後処理中の文字起こしの領域がウィンドウからはみ出す・高さが 40 未満、上限つきのスクロール領域の高さが違う、異常終了（AppKit のレイアウト回数の上限の例外など）。
+# 1 回が 600 秒で終わらないときも失敗。結果は 1 行ずつ。FAIL が 1 つでもあれば終了コード 1。各回の出力は --out に残す。
+# 落ちた 1 組だけを回し直す: AUTONOTE_LAYOUT_CHECK=recording AUTONOTE_LAYOUT_CHECK_SEED=7 <実行ファイル> -AppleShowScrollBars Always
+# （AUTONOTE_LAYOUT_CHECK_VERBOSE=1 で各歩のスクロール領域の枠も出す）
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,7 +37,7 @@ while [[ $# -gt 0 ]]; do
         --stall) STALL="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --quick) SEEDS=1; shift ;;
-        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) echo "不明な引数: $1" >&2; exit 2 ;;
     esac
 done

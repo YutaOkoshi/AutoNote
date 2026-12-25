@@ -7,7 +7,6 @@ import SwiftUI
 /// they share the side pane with 「提案」.
 struct RecordingDetailView: View {
     let model: AppModel
-    @State private var width: Double = 0
 
     var body: some View {
         let r = model.recorder
@@ -44,7 +43,6 @@ struct RecordingDetailView: View {
             Divider()
             columns
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { width = $0 }
         }
         .task(id: r.meetingID) {
             if let id = r.meetingID { await model.loadQuestions(.meeting(id)) }
@@ -87,23 +85,8 @@ struct RecordingDetailView: View {
     }
 
     /// The transcript and the pane: side by side, or the pane above it in a narrow window.
-    @ViewBuilder private func withSidePane(_ content: LiveSummaryPaneContent, _ id: MeetingID?) -> some View {
-        switch LiveSummaryLayout.arrangement(width: width) {
-        case .sideBySide(let paneWidth):
-            HStack(spacing: 0) {
-                transcriptPane
-                Divider()
-                LiveSummaryPane(content: content, onEdit: edit(id))
-                    .frame(width: paneWidth)
-            }
-        case .stacked:
-            VStack(spacing: 0) {
-                LiveSummaryPane(content: content, onEdit: edit(id))
-                    .frame(maxHeight: LiveSummaryLayout.stackedMaxHeight)
-                Divider()
-                transcriptPane
-            }
-        }
+    private func withSidePane(_ content: LiveSummaryPaneContent, _ id: MeetingID?) -> some View {
+        SidePaneArrangement { transcriptPane } pane: { LiveSummaryPane(content: content, onEdit: edit(id)) }
     }
 
     /// 「💬 文字起こし」 with the recognition state at the right end, over the transcript.

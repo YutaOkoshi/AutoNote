@@ -11,13 +11,16 @@
 // Scenarios:
 // - `processing`: the processing screen (`ProcessingDetailLayout`: stored live summary card above a long transcript)
 //   in the main window's split view, swept through window sizes the way a window moves to a smaller display, the
-//   card's length crossing its cap, and the scroller style flipping between legacy and overlay.
-// - `recording`: the recording screen's arrangements (questions above the transcript, the summary pane beside or
-//   above it) with lines arriving and the summary changing while the window is resized (the 2026-11-01 loop).
+//   card's length crossing its cap.
+// - `recording`: the recording screen's arrangements (questions above the transcript, or `SidePaneArrangement` with
+//   the summary pane beside or above it) with lines arriving and the summary changing while the window is resized
+//   (the 2026-11-01 loop).
 // - `cap`: the capped scroll view's size for short and long content (prints the heights; no loop expected).
 //
 // The scroller style comes from the launch arguments (`-AppleShowScrollBars Always` for legacy scrollers,
-// `WhenScrolling` for overlay ones); `processing` also flips it during the run.
+// `WhenScrolling` for overlay ones), one style per run. It is not changed during a run: AppKit reads it at launch,
+// and writing it to the app's defaults would stay behind in the app's preferences (the installed app's, for the
+// bundled binary).
 
 import AppKit
 import AutoNoteCore
@@ -58,7 +61,7 @@ enum LayoutCheck {
             print("FAIL unknown scenario \(scenario) (processing, recording, cap)")
             exit(2)
         }
-        print("window trail: \(WindowTrail.shared.summary)")
+        print("window trail: \(WindowTrail.shared.summary); screens now: \(WindowTrail.screens(WindowTrail.currentScreens()))")
         print("PASS \(scenario): \(steps) steps settled in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         fflush(stdout)
         exit(0)
@@ -114,12 +117,6 @@ enum LayoutCheck {
             fflush(stdout)
             exit(1)
         }
-    }
-
-    /// Flips the app's own scroller style setting and tells the views, as plugging or unplugging a mouse does.
-    static func setScrollerStyle(legacy: Bool) {
-        UserDefaults.standard.set(legacy ? "Always" : "WhenScrolling", forKey: "AppleShowScrollBars")
-        NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
     }
 
     // MARK: - Made-up content
@@ -254,7 +251,6 @@ enum LayoutCheck {
                         state: LayoutCheck.summary(&g, decisions: decisions, todos: g.int(0...6)),
                         questions: LayoutCheck.questions(&g, count: g.int(0...4)))
                 }
-                if i % 7 == 3 { LayoutCheck.setScrollerStyle(legacy: i % 2 == 1) }
                 LayoutCheck.step("processing \(i + 1)/\(sizes.count): \(Int(size.width))x\(Int(size.height)), "
                                  + "scroller \(NSScroller.preferredScrollerStyle == .legacy ? "legacy" : "overlay")")
                 window.setContentSize(size)
@@ -335,7 +331,7 @@ enum LayoutCheck {
                         updated: "\(g.int(1...59)) 秒前", questions: LayoutCheck.questions(&g, count: g.int(0...4)))
                     content.questions = LiveSummaryPresentation.questionsOnly(LayoutCheck.questions(&g, count: g.int(1...8)))
                 }
-                if i % 100 == 0 { content.mode = (i / 100) % 3 }
+                if i % 100 == 0 { content.mode = (i / 100) % 2 }
                 let size = i % 4 == 0 ? sizes[(i / 4) % sizes.count] : window.contentRect(forFrameRect: window.frame).size
                 LayoutCheck.step("recording \(i + 1)/\(total): mode \(content.mode), \(content.lines.count) lines, "
                                  + "\(Int(size.width))x\(Int(size.height))")
@@ -349,7 +345,8 @@ enum LayoutCheck {
         }
     }
 
-    /// The recording screen's three arrangements (`RecordingDetailView.columns`) around the real panes.
+    /// The recording screen's arrangements (`RecordingDetailView.columns`): the questions above the transcript, or
+    /// the real `SidePaneArrangement` (beside or above, by width).
     struct RecordingView: View {
         let content: RecordingContent
 
@@ -364,18 +361,8 @@ enum LayoutCheck {
                     Divider()
                     transcript
                 }
-            case 1:
-                HStack(spacing: 0) {
-                    transcript
-                    Divider()
-                    LiveSummaryPane(content: content.pane).frame(width: 380)
-                }
             default:
-                VStack(spacing: 0) {
-                    LiveSummaryPane(content: content.pane).frame(maxHeight: LiveSummaryLayout.stackedMaxHeight)
-                    Divider()
-                    transcript
-                }
+                SidePaneArrangement { transcript } pane: { LiveSummaryPane(content: content.pane) }
             }
         }
 

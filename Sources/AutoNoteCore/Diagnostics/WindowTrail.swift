@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Synchronization
 
@@ -11,8 +12,10 @@ public final class WindowTrail: Sendable {
         public var width: Double
         public var height: Double
         public var scale: Double
-        public init(width: Double, height: Double, scale: Double) {
-            self.width = width; self.height = height; self.scale = scale
+        /// Connected but asleep (Core Graphics only; `NSScreen` lists the screens that draw).
+        public var asleep: Bool
+        public init(width: Double, height: Double, scale: Double, asleep: Bool = false) {
+            self.width = width; self.height = height; self.scale = scale; self.asleep = asleep
         }
     }
 
@@ -58,11 +61,27 @@ public final class WindowTrail: Sendable {
 
     /// `2 screens: 1512x982 @2x, 2560x1440 @1x`.
     public static func screens(_ screens: [Screen]) -> String {
-        "\(screens.count) screen\(screens.count == 1 ? "" : "s"): " + screens.map(describe).joined(separator: ", ")
+        guard !screens.isEmpty else { return "no screens" }
+        return "\(screens.count) screen\(screens.count == 1 ? "" : "s"): " + screens.map(describe).joined(separator: ", ")
+    }
+
+    /// The connected displays as Core Graphics sees them now, without the main thread (`NSScreen` needs it): for
+    /// the watchdog's report, whose detail and window are the last values the main thread wrote before it stopped.
+    /// The online list, not the active one: a display that is asleep is not active, and would drop out of the line.
+    public static func currentScreens() -> [Screen] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetOnlineDisplayList(UInt32(ids.count), &ids, &count) == .success else { return [] }
+        return ids.prefix(Int(count)).map { id in
+            let bounds = CGDisplayBounds(id)
+            let mode = CGDisplayCopyDisplayMode(id)
+            let scale = mode.map { $0.width > 0 ? Double($0.pixelWidth) / Double($0.width) : 1 } ?? 1
+            return Screen(width: bounds.width, height: bounds.height, scale: scale, asleep: CGDisplayIsAsleep(id) != 0)
+        }
     }
 
     public static func describe(_ s: Screen) -> String {
-        "\(points(s.width))x\(points(s.height)) @\(scale(s.scale))x"
+        "\(points(s.width))x\(points(s.height)) @\(scale(s.scale))x" + (s.asleep ? " asleep" : "")
     }
 
     /// Whole points without a fraction, otherwise one decimal (a scaled display gives fractions).

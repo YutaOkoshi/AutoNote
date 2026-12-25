@@ -27,6 +27,9 @@ import Testing
         #expect(WindowTrail.screens([.init(width: 1512, height: 982, scale: 2), .init(width: 2560, height: 1440, scale: 1)])
             == "2 screens: 1512x982 @2x, 2560x1440 @1x")
         #expect(WindowTrail.screens([.init(width: 1512, height: 982, scale: 2)]) == "1 screen: 1512x982 @2x")
+        #expect(WindowTrail.screens([.init(width: 1512, height: 982, scale: 2, asleep: true)])
+                == "1 screen: 1512x982 @2x asleep")
+        #expect(WindowTrail.screens([]) == "no screens")
     }
 
     @Test func theSummaryHasTheLastDetailAndWindow() {
