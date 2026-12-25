@@ -58,6 +58,7 @@ enum LayoutCheck {
             print("FAIL unknown scenario \(scenario) (processing, recording, cap)")
             exit(2)
         }
+        print("window trail: \(WindowTrail.shared.summary)")
         print("PASS \(scenario): \(steps) steps settled in \(String(format: "%.1f", Date().timeIntervalSince(started))) s")
         fflush(stdout)
         exit(0)
@@ -83,6 +84,36 @@ enum LayoutCheck {
         window.contentView = NSHostingView(rootView: view)
         window.setContentSize(size)
         return window
+    }
+
+    /// The scroll views in the window (the transcript, the card), in window coordinates, tallest first.
+    static func scrollViews(_ window: NSWindow) -> [NSRect] {
+        var out: [NSRect] = []
+        func walk(_ v: NSView) {
+            if v is NSScrollView, !v.isHiddenOrHasHiddenAncestor { out.append(v.convert(v.bounds, to: nil)) }
+            v.subviews.forEach(walk)
+        }
+        if let root = window.contentView { walk(root) }
+        return out.sorted { $0.height > $1.height }
+    }
+
+    /// The transcript (the tallest scroll view) lies inside the window and keeps a usable height.
+    static func expectTranscriptFits(_ window: NSWindow, minHeight: Double) {
+        let bounds = window.contentView?.bounds ?? .zero
+        // The sidebar's list is a scroll view too: leave it out by its width.
+        guard let transcript = scrollViews(window).first(where: { abs($0.width - Measured.sidebar) > 1 }) else {
+            print("FAIL no scroll view at step: \(currentStep.withLock { $0 })"); fflush(stdout); exit(1)
+        }
+        if ProcessInfo.processInfo.environment["AUTONOTE_LAYOUT_CHECK_VERBOSE"] == "1" {
+            let all = scrollViews(window).map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }
+            print("scroll views at \(currentStep.withLock { $0 }): \(all.joined(separator: " | "))")
+        }
+        guard transcript.maxX <= bounds.maxX + 2, transcript.height >= minHeight else {
+            print("FAIL transcript \(Int(transcript.width))x\(Int(transcript.height)) at x \(Int(transcript.minX)) does not fit "
+                  + "the \(Int(bounds.width))x\(Int(bounds.height)) window at step: \(currentStep.withLock { $0 })")
+            fflush(stdout)
+            exit(1)
+        }
     }
 
     /// Flips the app's own scroller style setting and tells the views, as plugging or unplugging a mouse does.
@@ -150,6 +181,8 @@ enum LayoutCheck {
                 .onGeometryChange(for: Double.self) { $0.size.width } action: { Measured.detail = $0 }
             }
             .frame(minWidth: 820, minHeight: 520)
+            // The app's window log rides along, so the check also shows it writes without touching the layout.
+            .background { WindowLogAttachment().frame(width: 0, height: 0) }
         }
     }
 
@@ -227,6 +260,7 @@ enum LayoutCheck {
                 window.setContentSize(size)
                 LayoutCheck.settle(window)
                 LayoutCheck.expectColumnsFit(window)
+                LayoutCheck.expectTranscriptFits(window, minHeight: 40)
                 steps += 1
             }
             window.close()
