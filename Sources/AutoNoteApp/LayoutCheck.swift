@@ -18,9 +18,9 @@
 // - `cap`: the capped scroll view's size for short and long content (prints the heights; no loop expected).
 //
 // The scroller style comes from the launch arguments (`-AppleShowScrollBars Always` for legacy scrollers,
-// `WhenScrolling` for overlay ones), one style per run. It is not changed during a run: AppKit reads it at launch,
-// and writing it to the app's defaults would stay behind in the app's preferences (the installed app's, for the
-// bundled binary).
+// `WhenScrolling` for overlay ones), one style per run. It is not changed during a run: writing it to the app's
+// defaults does not switch it in a running app (a mouse plugged in or out does; that is not checked here), and the
+// value would stay behind in the app's preferences (the installed app's, for the bundled binary).
 
 import AppKit
 import AutoNoteCore
@@ -51,6 +51,7 @@ enum LayoutCheck {
         watchdog = w
         w.start()
         print("layout-check \(scenario) scroller=\(NSScroller.preferredScrollerStyle == .legacy ? "legacy" : "overlay") stall=\(stall)s seed=\(seed)")
+        fflush(stdout)  // layout-check.sh waits for this line to know the binary has the check
         let started = Date()
         let steps: Int
         switch scenario {
@@ -103,8 +104,11 @@ enum LayoutCheck {
     /// The transcript (the tallest scroll view) lies inside the window and keeps a usable height.
     static func expectTranscriptFits(_ window: NSWindow, minHeight: Double) {
         let bounds = window.contentView?.bounds ?? .zero
-        // The sidebar's list is a scroll view too: leave it out by its width.
-        guard let transcript = scrollViews(window).first(where: { abs($0.width - Measured.sidebar) > 1 }) else {
+        // The sidebar's list is a scroll view too: leave it out by its width. Of the rest, the transcript is the
+        // lowest (the last child of the detail's stack; AppKit's y grows upwards); the card's capped scroll view sits
+        // above it, and in a low window it is the taller one.
+        guard let transcript = scrollViews(window).filter({ abs($0.width - Measured.sidebar) > 1 })
+            .min(by: { $0.minY < $1.minY }) else {
             print("FAIL no scroll view at step: \(currentStep.withLock { $0 })"); fflush(stdout); exit(1)
         }
         if ProcessInfo.processInfo.environment["AUTONOTE_LAYOUT_CHECK_VERBOSE"] == "1" {

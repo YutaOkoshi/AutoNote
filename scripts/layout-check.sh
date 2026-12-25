@@ -16,7 +16,9 @@
 #   processing  後処理中の画面。大きいディスプレイから小さいディスプレイへ移るような大きさの変化（111 通り）と、カードの長さ
 #   recording   録音中の画面の並べ方（聞きたいことが上、ライブ要約が横か上）。行が届き、要約が変わり、ウィンドウの大きさが変わる（2026-11-01 のループ）
 # processing と recording は、旧式スクロールバー（-AppleShowScrollBars Always）とオーバーレイ型（WhenScrolling）の両方で回す。
-# 1 回の途中でスクロールバーの種類を変えることはしない（AppKit は起動時に読むだけで、途中の変化は確かめられない）。
+# 1 回の途中でスクロールバーの種類を変えることはしない（アプリの設定に書いても途中では切り替わらない。マウスの抜き差しで
+# 起きる途中の切り替えは確かめていない）。各回は使い捨ての AUTONOTE_DATA_DIR で起動し、15 秒たっても 1 行目が出なければ
+# 確認を持たない古い実行ファイルとみなして FAIL にする。
 #
 # 失敗とみなすもの: メインスレッドが --stall 秒戻らない（ループ）、サイドバーと詳細欄の幅の合計がウィンドウより広い
 # （測った幅が自分の最小幅に戻っている）、後処理中の文字起こしの領域がウィンドウからはみ出す・高さが 40 未満、上限つきのスクロール領域の高さが違う、異常終了（AppKit のレイアウト回数の上限の例外など）。
@@ -54,14 +56,24 @@ fi
 # 1 回分。メインスレッドの見張りが自分で終わるので、ここの上限は見張りが働かなかったときの保険。
 run_one() {
     local scenario="$1" style="$2" seed="$3" log="${OUT}/${1}-${2}-${3}.txt"
+    # A throwaway data folder (short: the socket path has a length limit): a binary from before the check would start
+    # the real app instead, and must not touch the user's data folder.
+    local data; data="$(mktemp -d /tmp/an-lc.XXXXXX)"
+    AUTONOTE_DATA_DIR="${data}" \
     AUTONOTE_LAYOUT_CHECK="${scenario}" AUTONOTE_LAYOUT_CHECK_SEED="${seed}" AUTONOTE_LAYOUT_CHECK_STALL="${STALL}" \
         "${APP_BIN}" -AppleShowScrollBars "${style}" >"${log}" 2>&1 &
     local pid=$! waited=0
     while kill -0 "${pid}" 2>/dev/null; do
-        if (( waited >= 600 )); then kill -9 "${pid}" 2>/dev/null; echo "FAIL ${scenario} ${style} seed=${seed}: 600 秒で終わらない（${log}）"; return 1; fi
+        if (( waited >= 15 )) && ! grep -q '^layout-check ' "${log}"; then
+            kill -9 "${pid}" 2>/dev/null; wait "${pid}" 2>/dev/null
+            echo "FAIL ${scenario} ${style} seed=${seed}: 15 秒たっても layout-check の 1 行目が出ない（この実行ファイルは確認を持たない古いビルドの疑い。${log}）"
+            rm -rf "${data}"; return 1
+        fi
+        if (( waited >= 600 )); then kill -9 "${pid}" 2>/dev/null; rm -rf "${data}"; echo "FAIL ${scenario} ${style} seed=${seed}: 600 秒で終わらない（${log}）"; return 1; fi
         sleep 1; waited=$((waited + 1))
     done
     wait "${pid}"; local code=$?
+    rm -rf "${data}"
     local last; last="$(grep -E '^(PASS|FAIL)' "${log}" | tail -1)"
     if [[ ${code} -eq 0 && "${last}" == PASS* ]]; then
         echo "PASS ${scenario} ${style} seed=${seed}: ${last#PASS }"
