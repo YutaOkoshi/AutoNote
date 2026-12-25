@@ -12,58 +12,62 @@ struct LiveTranscriptView: View {
 
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var following = true
-    /// The scroll view's own width (it does not depend on the rows, so measuring it feeds nothing back).
-    @State private var outerWidth: Double = 0
     @State private var legacyScroller = NSScroller.preferredScrollerStyle == .legacy
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                    TranscriptLineView(line: line, translation: translations.indices.contains(index) ? translations[index] : nil)
+        // The width comes from the proposal, inside the same layout pass. It used to be measured after the layout
+        // (`onGeometryChange` into a state) and given back to the rows as a fixed width; the rows' fixed width then
+        // became the scroll view's minimum, so the column never got narrower than its widest width (and a freeze
+        // after an external display was unplugged had that write-back running in its stack). A geometry reader takes
+        // the size it is offered whatever its content, so nothing measured flows back into what it is offered.
+        GeometryReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        TranscriptLineView(line: line, translation: translations.indices.contains(index) ? translations[index] : nil)
+                    }
                 }
-            }
-            .padding(12)
-            // The layout loop crash: with a legacy scroller, rows that overflowed by one wrapped line brought the scroller
-            // in, which narrowed and rewrapped them until they fit, which took it out again, while the bottom anchor
-            // moved the offset each time — one layout pass that never settled. The rows now keep the scroller's room.
-            .frame(width: rowWidth, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
-        }
-        .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { outerWidth = $0 }
-        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
-            legacyScroller = NSScroller.preferredScrollerStyle == .legacy
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(follows ? .bottom : .top)
-        .onScrollGeometryChange(for: ScrollState.self) { g in
-            ScrollState(offset: g.contentOffset.y, contentHeight: g.contentSize.height,
-                        atBottom: g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24)
-        } action: { old, new in
-            guard follows else { return }
-            // Growing content moves nothing; only a scroll at the same content height decides (up: stop, back to the
-            // bottom: follow again).
-            guard abs(old.contentHeight - new.contentHeight) < 0.5, abs(old.offset - new.offset) > 0.5 else { return }
-            following = new.atBottom
-        }
-        .onChange(of: lines) {
-            if follows, following { position.scrollTo(edge: .bottom) }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if follows, !following {
-                Button("最新へ", systemImage: "arrow.down.to.line") {
-                    following = true
-                    withAnimation { position.scrollTo(edge: .bottom) }
-                }
-                .buttonStyle(.borderedProminent)
                 .padding(12)
+                // The layout loop crash (2026-11-01): with a legacy scroller, rows that overflowed by one wrapped line
+                // brought the scroller in, which narrowed and rewrapped them until they fit, which took it out again,
+                // while the bottom anchor moved the offset each time. The rows keep the scroller's room at all times.
+                .frame(width: rowWidth(proxy.size.width), alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+                legacyScroller = NSScroller.preferredScrollerStyle == .legacy
+            }
+            .scrollPosition($position)
+            .defaultScrollAnchor(follows ? .bottom : .top)
+            .onScrollGeometryChange(for: ScrollState.self) { g in
+                ScrollState(offset: g.contentOffset.y, contentHeight: g.contentSize.height,
+                            atBottom: g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24)
+            } action: { old, new in
+                guard follows else { return }
+                // Growing content moves nothing; only a scroll at the same content height decides (up: stop, back to
+                // the bottom: follow again).
+                guard abs(old.contentHeight - new.contentHeight) < 0.5, abs(old.offset - new.offset) > 0.5 else { return }
+                following = new.atBottom
+            }
+            .onChange(of: lines) {
+                if follows, following { position.scrollTo(edge: .bottom) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if follows, !following {
+                    Button("最新へ", systemImage: "arrow.down.to.line") {
+                        following = true
+                        withAnimation { position.scrollTo(edge: .bottom) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(12)
+                }
             }
         }
     }
 
-    private var rowWidth: CGFloat? {
-        TranscriptLayout.rowWidth(outerWidth: outerWidth,
+    private func rowWidth(_ outerWidth: CGFloat) -> CGFloat? {
+        TranscriptLayout.rowWidth(outerWidth: Double(outerWidth),
                                   scrollerWidth: Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)),
                                   legacyScroller: legacyScroller).map { CGFloat($0) }
     }

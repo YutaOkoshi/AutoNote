@@ -326,17 +326,21 @@ struct StoredLiveSummaryCard: View {
 }
 
 /// A scroll view as tall as its content up to `maxHeight` (a plain `maxHeight` frame would grow to the cap).
+///
+/// The height is decided inside one layout pass: the fixed size asks the capped frame for its ideal height, which is
+/// the scroll view's content height at the offered width, up to the cap. It used to measure the content after the
+/// layout and write the height back into a state for the frame, a second pass for each change that nothing bounded.
 struct CappedScrollView<Content: View>: View {
     let maxHeight: Double
     @ViewBuilder let content: Content
-    @State private var height: CGFloat = 0
 
     var body: some View {
         ScrollView {
-            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+            content
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(height, CGFloat(maxHeight)))
+        .frame(maxHeight: CGFloat(maxHeight))
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
