@@ -30,8 +30,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The translation (live and post-recording); cancelled on quit, then the runtime is unloaded (spec 10).
     private var translationTask: Task<Void, Never>?
 
+    /// Reports a main thread that stops running work (a layout that never ends, a call that never returns).
+    private var watchdog: MainThreadWatchdog?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         installTerminationSignals()
+        startMainThreadWatchdog()
+        WindowLog.shared.start()
         // Before any `await`: the notification center's delegate must exist when a cold-launching tap arrives (M9).
         let notifier = SystemUserNotifier()
         Task { await launch(notifier: notifier) }
@@ -342,6 +347,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Last, after the recording and the socket: free every llama model synchronously even if the unload above
         // timed out, and refuse later loads, so ggml's Metal device finds no buffer left at exit (it aborts then).
         LlamaRuntime.shutdown()
+    }
+
+    /// From its own queue, so the lines come while the main thread is stuck: at 10, 60 and 300 s, with what the main
+    /// window last showed, then once more when it runs again. Into `logs/audio.log` too, which `autonote diagnose`
+    /// collects.
+    private func startMainThreadWatchdog() {
+        let log = AudioLog(category: "MainThread")
+        let w = MainThreadWatchdog(onStall: { waited in
+            log.error("main thread has not run for \(Int(waited)) s (\(WindowTrail.shared.summary))")
+        }, onRecover: { waited in
+            log.notice("main thread ran again after \(String(format: "%.1f", waited)) s")
+        })
+        w.start()
+        watchdog = w
     }
 
     /// SIGTERM (default handling ignored, then caught) and power-off both quit with `reason = .powerOff`.
