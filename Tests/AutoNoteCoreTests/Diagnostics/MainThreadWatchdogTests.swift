@@ -13,8 +13,8 @@ import Testing
         let recoveries = Mutex<[Double]>([])
         let watchdog = Mutex<MainThreadWatchdog?>(nil)
 
-        func make(thresholds: [Double] = [10, 60]) -> MainThreadWatchdog {
-            let w = MainThreadWatchdog(target: watched, interval: 3600, thresholds: thresholds,
+        func make(thresholds: [Double] = [10, 60], repeatEvery: Double = 0) -> MainThreadWatchdog {
+            let w = MainThreadWatchdog(target: watched, interval: 3600, thresholds: thresholds, repeatEvery: repeatEvery,
                                        now: { self.clock.withLock { $0 } },
                                        onStall: { waited in self.stalls.withLock { $0.append(waited) } },
                                        onRecover: { waited in self.recoveries.withLock { $0.append(waited) } })
@@ -78,6 +78,22 @@ import Testing
         #expect(bench.stalls.withLock { $0 } == [400, 400, 400])
         bench.watched.resume()
         await bench.drain(w)
+        w.stop()
+    }
+
+    @Test func aStallPastTheLastThresholdIsReportedAgainEveryRepeat() async {
+        let bench = Bench()
+        let w = bench.make(thresholds: [10], repeatEvery: 100)
+        bench.watched.suspend()
+        w.tick()
+        bench.advance(11); w.tick()   // 11 s: the threshold
+        bench.advance(50); w.tick()   // 61 s: nothing new
+        bench.advance(50); w.tick()   // 111 s: 10 + 100
+        bench.advance(250); w.tick()  // 361 s: 210 and 310
+        #expect(bench.stalls.withLock { $0 } == [11, 111, 361, 361])
+        bench.watched.resume()
+        await bench.drain(w)
+        #expect(bench.recoveries.withLock { $0 } == [361])
         w.stop()
     }
 

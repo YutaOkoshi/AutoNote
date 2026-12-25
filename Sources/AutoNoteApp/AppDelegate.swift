@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let env: AppEnvironment
         do {
             env = try await AppEnvironment.make(environment: environment, notifier: notifier)
+            // After `AudioLog.install` (in `make`), so the launch lines reach `logs/audio.log` too.
+            WindowLog.shared.logLaunchState()
         } catch {
             logger.error("launch failed: \(String(describing: error), privacy: .public)")
             NSLog("AutoNote: launch failed: %@", String(describing: error))
@@ -355,7 +357,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startMainThreadWatchdog() {
         let log = AudioLog(category: "MainThread")
         let w = MainThreadWatchdog(onStall: { waited in
-            log.error("main thread has not run for \(Int(waited)) s (\(WindowTrail.shared.summary))")
+            // The summary is what the main thread last wrote; the screens are read now (they may have changed since).
+            let screens = WindowTrail.screens(WindowTrail.currentScreens())
+            log.error("main thread has not run for \(Int(waited)) s (\(WindowTrail.shared.summary); screens now: \(screens))")
         }, onRecover: { waited in
             log.notice("main thread ran again after \(String(format: "%.1f", waited)) s")
         })

@@ -21,7 +21,7 @@ final class WindowLog {
     private var lastWindowLine: String?
     private var lastScale: Double?
 
-    /// The screens and the scroller style, at launch and whenever they change.
+    /// Watches the screens and the scroller style (their lines come with `logLaunchState`).
     func start() {
         guard appObservers.isEmpty else { return }
         let center = NotificationCenter.default
@@ -33,7 +33,13 @@ final class WindowLog {
                                                queue: .main) { _ in
             MainActor.assumeIsolated { WindowLog.shared.scrollerChanged() }
         })
-        log.notice("screens at launch: \(WindowTrail.screens(Self.screens())); scroller \(Self.scrollerStyle)")
+    }
+
+    /// The screens, the scroller style and the window and detail so far, once the log file is open (`AudioLog.install`
+    /// runs inside `AppEnvironment.make`; lines before it reach only the unified log).
+    func logLaunchState() {
+        let screens = WindowTrail.screens(Self.screens())
+        log.notice("screens at launch: \(screens); scroller \(Self.scrollerStyle); \(WindowTrail.shared.summary)")
     }
 
     /// The detail column now shows `line` (`WindowTrail.detail`).
@@ -77,7 +83,9 @@ final class WindowLog {
         case NSWindow.didChangeScreenNotification:
             writeWindow("window: moved to another screen")
         default:
-            // A drag gives a resize per frame: write the size once it has stayed for half a second, with the count.
+            // A drag gives a resize per frame: the watchdog's summary follows each one, the log line is written once
+            // the size has stayed for half a second, with the count.
+            WindowTrail.shared.setWindow(currentWindowLine(window))
             resizes += 1
             pendingResize?.cancel()
             pendingResize = Task { @MainActor in
@@ -96,15 +104,19 @@ final class WindowLog {
 
     private func writeWindow(_ what: String, skipIfUnchanged: Bool = false) {
         guard let window else { return }
-        let size = window.contentRect(forFrameRect: window.frame).size
-        let all = NSScreen.screens
-        let index = window.screen.flatMap { s in all.firstIndex { $0 === s } }
-        let line = WindowTrail.window(width: size.width, height: size.height, screenIndex: index, screens: all.count,
-                                      screen: window.screen.map(Self.describe))
+        let line = currentWindowLine(window)
         WindowTrail.shared.setWindow(line)
         if skipIfUnchanged, line == lastWindowLine { return }
         lastWindowLine = line
         log.notice("\(what): \(line)")
+    }
+
+    private func currentWindowLine(_ window: NSWindow) -> String {
+        let size = window.contentRect(forFrameRect: window.frame).size
+        let all = NSScreen.screens
+        let index = window.screen.flatMap { s in all.firstIndex { $0 === s } }
+        return WindowTrail.window(width: size.width, height: size.height, screenIndex: index, screens: all.count,
+                                  screen: window.screen.map(Self.describe))
     }
 
     private func screensChanged() {

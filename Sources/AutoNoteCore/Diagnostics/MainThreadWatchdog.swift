@@ -2,14 +2,16 @@ import Foundation
 import Synchronization
 
 /// Notices when a queue (the main queue in the app) stops running work: every `interval` it sends an empty block
-/// to the queue and, while that block has not run, reports each threshold in `thresholds` the wait passes, then once
-/// more when the queue runs it again.
+/// to the queue and, while that block has not run, reports each threshold in `thresholds` the wait passes (and,
+/// past the last one, every `repeatEvery` seconds, so a stall that never ends still shows how long it lasted), then
+/// once more when the queue runs it again.
 ///
 /// It runs on its own serial queue, so it keeps reporting while the watched queue is stuck. The callbacks come on
 /// that queue; they must not wait for the watched queue. Only one block is outstanding at a time, so a stuck queue
 /// does not fill up with them.
 public final class MainThreadWatchdog: Sendable {
     public static let defaultThresholds: [Double] = [10, 60, 300]
+    public static let defaultRepeat: Double = 3600
 
     private struct State {
         var timer: (any DispatchSourceTimer)?
@@ -26,6 +28,7 @@ public final class MainThreadWatchdog: Sendable {
     private let target: DispatchQueue
     private let interval: Double
     private let thresholds: [Double]
+    private let repeatEvery: Double
     private let now: @Sendable () -> Double
     private let onStall: @Sendable (_ waited: Double) -> Void
     private let onRecover: @Sendable (_ waited: Double) -> Void
@@ -36,15 +39,18 @@ public final class MainThreadWatchdog: Sendable {
     ///   - target: the queue to watch.
     ///   - interval: seconds between checks (and between the empty blocks while the queue runs).
     ///   - thresholds: waits, in seconds, that are each reported once per stall, in increasing order.
+    ///   - repeatEvery: past the last threshold, the wait is reported again every this many seconds (0: never).
     ///   - onStall: called on the watchdog's queue with the wait so far, once per threshold passed.
     ///   - onRecover: called on the watchdog's queue with the whole wait, when a stall that was reported ends.
     public init(target: DispatchQueue = .main, interval: Double = 1, thresholds: [Double] = MainThreadWatchdog.defaultThresholds,
+                repeatEvery: Double = MainThreadWatchdog.defaultRepeat,
                 now: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime },
                 onStall: @escaping @Sendable (_ waited: Double) -> Void,
                 onRecover: @escaping @Sendable (_ waited: Double) -> Void = { _ in }) {
         self.target = target
         self.interval = max(0.01, interval)
         self.thresholds = thresholds.filter { $0 > 0 }.sorted()
+        self.repeatEvery = max(0, repeatEvery)
         self.now = now
         self.onStall = onStall
         self.onRecover = onRecover
@@ -87,7 +93,7 @@ public final class MainThreadWatchdog: Sendable {
             guard s.timer != nil else { return }
             if let sentAt = s.sentAt {
                 let waited = t - sentAt
-                while s.reported < thresholds.count, waited >= thresholds[s.reported] {
+                while let next = threshold(s.reported), waited >= next {
                     s.reported += 1
                     stalls.append(waited)
                 }
@@ -103,6 +109,13 @@ public final class MainThreadWatchdog: Sendable {
         if let generation = send {
             target.async { [weak self] in self?.ran(generation) }
         }
+    }
+
+    /// The wait at which the `index`-th report of a stall is due: the thresholds, then every `repeatEvery` after the last.
+    private func threshold(_ index: Int) -> Double? {
+        if index < thresholds.count { return thresholds[index] }
+        guard repeatEvery > 0, let last = thresholds.last else { return nil }
+        return last + Double(index - thresholds.count + 1) * repeatEvery
     }
 
     private func ran(_ generation: Int) {
