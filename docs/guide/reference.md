@@ -153,16 +153,16 @@
 
 外部ディスプレイを外した・つないだ、スリープから戻った、ウィンドウの大きさを変えた、などのあとで、AutoNote のウィンドウが応答しなくなり（虹色のくるくるが出る）、待っても戻らないときは、**強制終了する前に**次をする。ウィンドウが止まっているあいだは、メニューバーの AutoNote のメニューも開かない（同じところで止まっている）ので、「診断データを集める…」は使えない。
 
-1. ターミナルで次の 1 行を打つ（10 秒ほどかかる）。デスクトップに `sample-autonote.txt` ができる
+1. ターミナルで `/Applications/AutoNote.app/Contents/MacOS/autonote diagnose` を打つ。メニューの「診断データを集める…」と同じ zip ができ、Finder が開く（集める処理は止まっている画面の処理とは別に動く作りだが、画面が固まった状態で最後まで終わるかは確かめていない）。3 分たっても終わらなければ Ctrl-C で止め、代わりに次の 1 行を打つ（10 秒ほどかかる。デスクトップに `sample-autonote.txt` ができる）
 
    ```sh
    sample AutoNoteApp 5 10 -file ~/Desktop/sample-autonote.txt
    ```
 
-2. AutoNote を強制終了する（録音中だった場合も、録音はそこまで残り、次の起動時に続きの処理を聞かれる。上の「アプリが異常終了したとき」）
-3. `sample-autonote.txt` と、`~/Library/Application Support/AutoNote/logs/` の中の `audio.log`・`audio.log.1` の 2 つだけを開発者に渡す（`logs` フォルダごとは渡さない。理由は下の「会議アプリ…」の節と同じ）。固まる直前にしたこと（ディスプレイを外した、など）と、固まったおおよその時刻を 1 行添える
+2. AutoNote を強制終了する。録音中だった場合、強制終了した時点までに書けていた録音は残り、次の起動時に続きの処理を聞かれる（上の「アプリが異常終了したとき」）。画面が固まっているあいだの音声が録れ続けているかは確かめていないので、会議が続いているなら、強制終了して起動し直し、録音を始め直す
+3. zip（できなかったときは `sample-autonote.txt` と、`~/Library/Application Support/AutoNote/logs/` の中の `audio.log`。`audio.log.1` があればそれも）を開発者に渡す（`logs` フォルダごとは渡さない。理由は下の「会議アプリ…」の節と同じ）。固まる直前にしたこと（ディスプレイを外した、など）と、固まったおおよその時刻を 1 行添える
 
-`sample-autonote.txt` には、AutoNote の各スレッドがどこで待っていたかだけが入り、文字起こしや会議の題名は入らない。`audio.log` には、0.11.0 より後の版では、止まっていた長さと、止まる前に出していた画面の種類・ウィンドウの大きさ・画面の構成が入る（下の表の `main thread has not run` と `MainWindow` の行）。
+`sample-autonote.txt` には、AutoNote の各スレッドがどこで待っていたかと、AutoNote の置き場所・起動時刻・macOS の版・読み込んだライブラリの場所が入る（zip と違い、ホームフォルダのパスは置き換えない）。文字起こしや会議の題名は入らない。メニューの「診断データを集める…」は、画面が固まっているあいだはメニューが開かないので使えない。`audio.log` には、0.11.0 より後の版では、止まっていた長さと、止まる前に出していた画面の種類・ウィンドウの大きさ・画面の構成が入る（下の表の `main thread has not run` と `MainWindow` の行）。
 
 ## 会議アプリ（Zoom など）に入れない・止まるとき
 
@@ -232,8 +232,8 @@ zip の置き場所は `~/Library/Application Support/AutoNote/diagnostics/` で
 | `display awake hold: taken (the built-in microphone records)`、`display awake hold: released` | 内蔵マイクで録音しているので、画面が自動で消えないようにした・元に戻した（0.8.9 以降）。`not taken` は macOS に断られたとき。録音はそのまま続く。`not kept, the microphone's start has not returned` は、マイクの開始が 10 秒たっても戻らないので先に元へ戻したとき（戻ってくれば、また点いたままにする）。`the display is off, asked macOS to turn it on` は、画面が消えていたので、点けるよう macOS に頼んだとき（0.9.0 以降。`refused` は断られたとき） |
 | `the microphone has been silent for 120 s (heard before): telling`、`the microphone is heard again` | 自分の声の無音を知らせた・音が戻ったので取り下げた（0.9.0 以降）。`never heard` は、その録音でまだ一度も音が入っていないとき |
 | `WARN another process has been running input for 5.0 s while this tap has not called back for 10.2 s (it never started) …` | ほかのアプリがマイクを使い始めたのに、AutoNote の tap がまだ動いていない。そのアプリのマイクの開始が待たされている疑い（0.8.8 以降）。出たら開発者に伝える |
-| `main thread has not run for 10 s (detail: processing <会議ID>; window: 1200x800 on screen 1 of 2 (1512x982 @2x); screens now: 1 screen: 1512x982 @2x)` | AutoNote の画面の処理（メインスレッド）が 10 秒止まっている（60 秒・300 秒、その後は 1 時間ごとにも出る。0.11.0 より後の版）。`detail` と `window` は止まる前に最後に出していた画面の種類とウィンドウの大きさ・どの画面の上か、`screens now` はこの行を書いた時点でつながっている画面（眠っている画面には `asleep`）。戻ると `main thread ran again after 12.3 s` |
-| `screens at launch: 2 screens: …; scroller overlay; …`、`screens changed: …`、`window: resized (14 steps): …`、`window: moved to another screen: …`、`detail: minutes <会議ID>` | 起動時の画面の数・大きさ・倍率とスクロールバーの形、画面の構成の変化、メインウィンドウの大きさの変化（0.5 秒まとめて 1 行）・別の画面への移動、詳細に出した画面の種類（0.11.0 より後の版。会議は ID だけで、題名・参加者の名前は入らない） |
+| `main thread has not run for 10 s (detail: processing <会議ID>; window: 1200x800 on screen 1 of 2 (1512x982 @2x))`、`main thread has not run for 10 s: screens now: 1 screen: 1512x982 @2x` | AutoNote の画面の処理（メインスレッド）が 10 秒止まっている（60 秒・300 秒、その後は 1 時間ごとにも出る。0.11.0 より後の版）。`detail` と `window` は止まる前に最後に出していた画面の種類とウィンドウの大きさ・どの画面の上か、`screens now` は続く行に、その時点でつながっている画面（眠っている画面には `asleep`）。行の時刻は書いた時刻で、止まり始めはその N 秒前。戻ると `main thread ran again after 12.3 s` |
+| `screens at launch: 2 screens: …; scroller overlay; …`、`screens changed: …`、`window: resized (14 steps): …`、`window: moved to another screen: …`、`window: after the screens changed: …`、`window: backing scale 2x -> 1x`、`detail: minutes <会議ID>` | 起動時の画面の数・大きさ・倍率とスクロールバーの形、画面の構成の変化（とその後のウィンドウ）、メインウィンドウの大きさの変化（0.5 秒まとめて 1 行）・別の画面への移動・倍率の変化、詳細に出した画面の種類（0.11.0 より後の版。会議は ID だけで、題名・参加者の名前は入らない） |
 | `diagnostics requested (AutoNote-diagnostics-…)` | 「診断データを集める…」が押された時刻 |
 | `machine: Mac16,1 (…), macOS …, AutoNote 0.8.5, Zoom 6.x` | 機種と版（アプリの起動時と、録音の開始ごと） |
 
