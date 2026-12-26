@@ -212,7 +212,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     /// The headset came back but could not be opened, nor could the default input: the recording goes on without a
     /// microphone and no other notice says so.
     @Test func aMicrophoneThatDidNotComeBackIsTold() async throws {
-        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let h = try await SessionHarness.make(mic: Self.countedMic()); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
         await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
@@ -223,8 +223,13 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
             await #expect(throws: FakeError.self) { try await h.session.attachMicrophone(deviceUID: nil) }
         }
         for _ in 0..<30 { h.clock.advance(10); await h.session.tick() }
-        _ = try await h.session.stop()
+        let m = try await h.session.stop()
         #expect(words(await eventsUntilStopped(events)) == ["detached", "silent 120"])
+        // The time without a microphone after it could not be opened again counts as silence for the row too, as for
+        // the notice; the wait for the headset before that does not.
+        #expect(m.audioHealth?.first { $0.track == .mic }?.longestSilenceSeconds == 300)
+        #expect(AudioLossPresentation.micSilentLabel(health: m.audioHealth, losses: m.audioLoss, recordedSeconds: m.duration)
+                == "マイクが約 5 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
     }
 
     /// The notice goes with the headset (`NoticeRelay`); one that comes back silent is told again.

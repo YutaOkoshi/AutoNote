@@ -68,7 +68,9 @@ public enum AudioLossRule {
 extension TrackHealth {
     /// For a meeting combined from several recordings: per track, the sources' counters added up. An optional counter
     /// stays nil only when no source has it. The longest silence is the longest of the sources' (a silence does not
-    /// run on into the next recording), and nil when a source lacks it: that one may have had a longer silence.
+    /// run on into the next recording), and nil when a source with a microphone entry lacks it (recorded before the
+    /// count was kept: it may have had a longer silence). Then the row falls back to the sum, as for that source alone.
+    /// Sources without `audio_health` at all (imported files) say nothing either way and are left out, as before.
     public static func combine(_ sources: [[TrackHealth]?]) -> [TrackHealth]? {
         let all = sources.compactMap { $0 }.flatMap { $0 }
         func sum(_ list: [TrackHealth], _ value: (TrackHealth) -> Int?) -> Int? {

@@ -157,7 +157,7 @@ import AutoNoteTestSupport
     /// in an ordinary meeting and say nothing; one long silence says how long, and is put away like before.
     @Test func theSilenceLineFollowsTheLongestSilenceOfTheMicrophone() throws {
         var m = manifest("20261024-1400-a1b2", status: .recorded)
-        m.endedAt = m.startedAt.addingTimeInterval(2989)
+        m.endedAt = m.startedAt.addingTimeInterval(3000)
         m.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 995, restarts: 46, callbacks: 1,
                                      droppedFrames: 0, longestSilenceSeconds: 12)]
         var asked = 0

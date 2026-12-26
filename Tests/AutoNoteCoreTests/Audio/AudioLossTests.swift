@@ -363,19 +363,19 @@ import AutoNoteTestSupport
             AudioLossPresentation.micSilentLabel(health: mic(zero: zero, longest: longest), losses: nil, recordedSeconds: seconds)
         }
         // Ordinary meetings: nothing.
-        #expect(label(995, 12, 2989) == nil)
-        #expect(label(1032, 22, 3531) == nil)
-        #expect(label(1186, 63, 4162) == nil)
-        #expect(label(1186, 119, 4162) == nil)
+        #expect(label(995, 12, 3000) == nil)
+        #expect(label(1032, 22, 3600) == nil)
+        #expect(label(1186, 63, 4200) == nil)
+        #expect(label(1186, 119, 4200) == nil)
         // From the length the notice is told from, whatever the sum; it says how long the silence went on.
-        #expect(label(120, 120, 4162) == "マイクが約 2 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
-        #expect(label(3447, 3477, 3478) == "マイクが約 58 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
-        #expect(label(1228, 1263, 1281) == "マイクが約 21 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(label(120, 120, 4200) == "マイクが約 2 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(label(3447, 3477, 3500) == "マイクが約 58 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(label(1228, 1263, 1300) == "マイクが約 21 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
         // A short recording is held to the same two minutes: one that never got there says nothing.
         #expect(label(90, 90, 100) == nil)
         // A failed microphone is already said as a loss; an unfinished recording says nothing.
         #expect(AudioLossPresentation.micSilentLabel(health: mic(zero: 3447, longest: 3477),
-                                                     losses: [TrackLoss(track: .mic, seconds: 0, sourceFailed: true)], recordedSeconds: 3478) == nil)
+                                                     losses: [TrackLoss(track: .mic, seconds: 0, sourceFailed: true)], recordedSeconds: 3500) == nil)
         #expect(AudioLossPresentation.micSilentLabel(health: mic(zero: 3447, longest: 3477), losses: nil, recordedSeconds: nil) == nil)
     }
 
