@@ -79,10 +79,34 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(silence(&away, from: 700, seconds: 119).isEmpty)
         #expect(silence(&away, from: 819, seconds: 1) == [120])
     }
+
+    /// What the meeting list judges by after the stop: the longest silence, counted as the notice counts it. Sound,
+    /// a mute or a detached microphone end a silence; a pause neither ends nor lengthens it.
+    @Test func keepsTheLongestSilenceCountedTheWayTheNoticeCountsIt() {
+        var w = MicSilenceWatch()
+        #expect(w.longestSeconds == 0)
+        _ = silence(&w, from: 0, seconds: 22)
+        _ = w.observe(AudioFixtures.tone(start: 22, seconds: 1)); _ = w.tick(now: t(23), paused: false, expected: true)
+        _ = silence(&w, from: 23, seconds: 12)
+        #expect(w.longestSeconds == 22)
+        _ = w.observe(AudioFixtures.tone(start: 35, seconds: 1)); _ = w.tick(now: t(36), paused: false, expected: true)
+        _ = silence(&w, from: 36, seconds: 100)
+        _ = silence(&w, from: 136, seconds: 600, paused: true)
+        _ = silence(&w, from: 736, seconds: 30)
+        #expect(w.longestSeconds == 130)
+        _ = silence(&w, from: 766, seconds: 600, expected: false)
+        _ = silence(&w, from: 1366, seconds: 50)
+        #expect(w.longestSeconds == 130)
+        w.startOver()
+        #expect(w.longestSeconds == 130)   // a silence that is over stays the longest
+    }
 }
 
 /// The notice that one's own voice is missing, from the recording's events to what is shown.
 @Suite struct RecordingSessionMicSilenceTests {
+    /// A microphone that keeps counters, as the real ones do: the manifest's `audio_health` gets a microphone entry.
+    private static func countedMic() -> FakeAudioSource { FakeAudioSource(track: .mic, health: SourceHealth()) }
+
     private func silent(_ h: SessionHarness, from start: Int, seconds: Int) async {
         for s in stride(from: start, to: start + seconds, by: 10) {
             await h.mic.emit(AudioFixtures.zeros(start: Double(s), seconds: 10))
@@ -110,7 +134,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
 
     /// Sound for a moment, then nothing for the rest of the meeting. The check at 15 s hears the moment.
     @Test func tellsASilenceThatBeginsAfterTheFirstMoment() async throws {
-        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let h = try await SessionHarness.make(mic: Self.countedMic()); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
         await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
@@ -119,6 +143,26 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         #expect(words(await eventsUntilStopped(events)) == ["silent 120"])
         // Not called a loss, nor marked: a muted headset looks the same (the row says how long it was silent).
         #expect(m.audioLoss == nil && !m.silenceWarning)
+        // The row judges by the same count as the notice.
+        #expect(m.audioHealth?.first { $0.track == .mic }?.longestSilenceSeconds == 300)
+    }
+
+    /// A headset that sends zeros between one's sentences: many short silences, a lot of them together, none long.
+    /// Nothing is told, and the manifest keeps the longest, not the sum.
+    @Test func shortSilencesOfAnOrdinaryMeetingAreNotAddedUp() async throws {
+        let h = try await SessionHarness.make(mic: Self.countedMic()); _ = try await h.session.start(.init(language: .ja))
+        let events = await h.session.events()
+        for s in stride(from: 0, to: 600, by: 30) {
+            await h.mic.emit(AudioFixtures.tone(start: Double(s), seconds: 10)); await h.session.waitUntilIdle()
+            h.clock.advance(10); await h.session.tick()
+            await silent(h, from: s + 10, seconds: 20)
+        }
+        let m = try await h.session.stop()
+        #expect(words(await eventsUntilStopped(events)).isEmpty)
+        let mic = try #require(m.audioHealth?.first { $0.track == .mic })
+        #expect(mic.zeroSeconds == 400 && mic.longestSilenceSeconds == 20)
+        #expect(m.audioHealth?.first { $0.track == .system }?.longestSilenceSeconds == nil)
+        #expect(AudioLossPresentation.micSilentLabel(health: m.audioHealth, losses: m.audioLoss, recordedSeconds: m.duration) == nil)
     }
 
     @Test func saysWhenTheVoiceWasNeverHeardAndWhenItComesBack() async throws {
@@ -135,7 +179,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     /// Nobody wants to hear that a microphone they muted is silent; after the unmute the two minutes begin anew, also
     /// for a silence that had been told before the mute.
     @Test func aMuteInAutoNoteTakesItBackAndStartsOver() async throws {
-        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let h = try await SessionHarness.make(mic: Self.countedMic()); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
         await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
@@ -145,8 +189,10 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         try await h.session.setMicrophoneMuted(false)
         await silent(h, from: 730, seconds: 110)
         await silent(h, from: 840, seconds: 10)
-        _ = try await h.session.stop()
+        let m = try await h.session.stop()
         #expect(words(await eventsUntilStopped(events)) == ["silent 120", "muted", "unmuted", "silent 120"])
+        // The muted ten minutes are not a silence of the microphone.
+        #expect(m.audioHealth?.first { $0.track == .mic }?.longestSilenceSeconds == 120)
     }
 
     /// The mute took the notice back: a silence that goes on after a short mute is told again.
@@ -247,7 +293,7 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
     }
 
     @Test func pausedTimeDoesNotCount() async throws {
-        let h = try await SessionHarness.make(); _ = try await h.session.start(.init(language: .ja))
+        let h = try await SessionHarness.make(mic: Self.countedMic()); _ = try await h.session.start(.init(language: .ja))
         let events = await h.session.events()
         await h.mic.emit(AudioFixtures.tone(start: 0, seconds: 10)); await h.session.waitUntilIdle()
         h.clock.advance(10); await h.session.tick()
@@ -258,8 +304,9 @@ private func t(_ s: Double) -> TimelineTime { TimelineTime(seconds: s) }
         await silent(h, from: 710, seconds: 10)
         #expect(await !h.session.micSilence.told)
         await silent(h, from: 720, seconds: 10)
-        _ = try await h.session.stop()
+        let m = try await h.session.stop()
         #expect(words(await eventsUntilStopped(events)) == ["silent 120"])
+        #expect(m.audioHealth?.first { $0.track == .mic }?.longestSilenceSeconds == 120)
     }
 
     /// A headset that went away has its own notice; a failed microphone too.

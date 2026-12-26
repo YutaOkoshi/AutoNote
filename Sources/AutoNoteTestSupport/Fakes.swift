@@ -15,25 +15,34 @@ public actor CallLog {
 /// `start` hands the scripted chunks to `onBuffer`; `emit` delivers more while started.
 public actor FakeAudioSource: AudioSource {
     public nonisolated let track: Track
+    /// When given, every chunk handed on is also counted there as one callback (`manifest.audio_health`).
+    public nonisolated let health: SourceHealth?
     private let chunks: [AudioChunk]
     private let startError: (any Error)?
     private var onBuffer: (@Sendable (AudioChunk) -> Void)?
     public private(set) var isStarted = false
     public private(set) var stopCount = 0
 
-    public init(track: Track, chunks: [AudioChunk] = [], startError: (any Error)? = nil) {
-        self.track = track; self.chunks = chunks; self.startError = startError
+    public init(track: Track, chunks: [AudioChunk] = [], startError: (any Error)? = nil, health: SourceHealth? = nil) {
+        self.track = track; self.chunks = chunks; self.startError = startError; self.health = health
     }
 
     public func start(onBuffer: @Sendable @escaping (AudioChunk) -> Void) async throws {
         if let startError { throw startError }
         self.onBuffer = onBuffer
         isStarted = true
-        for chunk in chunks { onBuffer(chunk) }
+        for chunk in chunks { deliver(chunk) }
     }
 
     /// Calls the `onBuffer` given to `start` synchronously; ignored when not started.
-    public func emit(_ chunk: AudioChunk) { onBuffer?(chunk) }
+    public func emit(_ chunk: AudioChunk) { deliver(chunk) }
+
+    private func deliver(_ chunk: AudioChunk) {
+        guard let onBuffer else { return }
+        health?.recordCallback(start: chunk.start.seconds, duration: Double(chunk.samples.count) / AudioChunk.sampleRate,
+                               nonZero: chunk.samples.contains { $0 != 0 })
+        onBuffer(chunk)
+    }
 
     public func stop() async {
         stopCount += 1

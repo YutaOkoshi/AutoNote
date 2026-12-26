@@ -295,8 +295,8 @@ public actor RecordingSession {
         }
     }
 
-    /// Not a loss and no mark on the meeting: a headset's mute button looks the same, and the meeting's row says how
-    /// long the microphone was silent (`AudioLossPresentation.micSilentLabel`).
+    /// Not a loss and no mark on the meeting: a headset's mute button looks the same. After the stop the meeting's
+    /// row says so from the same count (`TrackHealth.longestSilenceSeconds`, `AudioLossPresentation.micSilentLabel`).
     private func tellMicSilence(_ seconds: Int) {
         Self.logger.notice("\(self.meetingID?.rawValue ?? "-", privacy: .public): the microphone has been silent for \(seconds, privacy: .public) s (\(self.micSilence.heard ? "heard before" : "never heard", privacy: .public)): telling")
         toldNotArriving.insert(.mic)
@@ -610,18 +610,22 @@ public actor RecordingSession {
         await reportFailure(track, SourceRuntimeFailure(message: message))
     }
 
-    /// Per track with counters: seconds without callbacks, seconds of all-zero samples, rebuilds, dropped frames and
-    /// (system audio) the seconds of both kinds in which another process was playing. Also logged.
+    /// Per track with counters: seconds without callbacks, seconds of all-zero samples, rebuilds, dropped frames,
+    /// (system audio) the seconds of both kinds in which another process was playing and (microphone) the longest
+    /// silence `micSilence` counted. Also logged.
     private func trackHealth(until end: TimelineTime, pauses: [PauseInterval], micAwaySince: TimelineTime?,
                              micMutes: [PauseInterval], meeting id: MeetingID) -> [TrackHealth]? {
         let result = [Track.mic, .system].compactMap { track -> TrackHealth? in
             guard let list = healthSources[track], !list.isEmpty else { return nil }
             let away = track == .mic ? (micAwaySince.map { [PauseInterval(start: $0)] } ?? []) + micMutes : []
-            return SourceHealth.summary(track: track, sources: list, endSeconds: end.seconds, pauses: pauses + away)
+            var health = SourceHealth.summary(track: track, sources: list, endSeconds: end.seconds, pauses: pauses + away)
+            if track == .mic { health.longestSilenceSeconds = Int(micSilence.longestSeconds) }
+            return health
         }
         for h in result {
             let suspect = h.suspectZeroSeconds.map { ", while another process played: all zero \($0) s, no callbacks \(h.suspectNoCallbackSeconds ?? 0) s" } ?? ""
-            Self.logger.notice("\(id.rawValue, privacy: .public): \(h.track.rawValue, privacy: .public) health: no callbacks \(h.noCallbackSeconds, privacy: .public) s, all zero \(h.zeroSeconds, privacy: .public) s, rebuilds \(h.restarts, privacy: .public), callbacks \(h.callbacks, privacy: .public), dropped frames \(h.droppedFrames ?? 0, privacy: .public)\(suspect, privacy: .public)")
+            let longest = h.longestSilenceSeconds.map { ", longest silence \($0) s" } ?? ""
+            Self.logger.notice("\(id.rawValue, privacy: .public): \(h.track.rawValue, privacy: .public) health: no callbacks \(h.noCallbackSeconds, privacy: .public) s, all zero \(h.zeroSeconds, privacy: .public) s\(longest, privacy: .public), rebuilds \(h.restarts, privacy: .public), callbacks \(h.callbacks, privacy: .public), dropped frames \(h.droppedFrames ?? 0, privacy: .public)\(suspect, privacy: .public)")
         }
         return result.isEmpty ? nil : result
     }
