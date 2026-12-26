@@ -44,15 +44,25 @@ public enum AudioLossPresentation {
         return "録音の欠損: \(parts.joined(separator: "、"))"
     }
 
-    /// 「マイクが約 20 分、完全な無音でした（ミュートしていたなら問題ありません）」 for the meeting list row, when the
-    /// microphone delivered nothing but zeros for as long as would count as a loss (`AudioLossRule.threshold`).
-    /// Not a loss: a muted headset looks the same. So it is said in the row, never in the note; while recording, `RecordingLossCopy` says it.
+    /// The meeting list row's line about a microphone that was silent for long. Not a loss: a muted headset looks the
+    /// same. So it is said in the row, never in the note; while recording, the notice of `MicSilenceWatch` says it.
+    /// - A recording that kept its longest silence (`TrackHealth.longestSilenceSeconds`) is judged as the notice while
+    ///   recording is: from `MicSilenceWatch.noticeSeconds` at a stretch. 「マイクが約 3 分続けて完全な無音でした（ミュー
+    ///   トしていたなら問題ありません）」. Adding up is no measure: a headset that sends zeros between sentences makes
+    ///   about a third of an ordinary meeting all zeros, in stretches of seconds.
+    /// - An older one only has the sum of its all-zero seconds and is judged as before: from the length that would
+    ///   count as a loss (`AudioLossRule.threshold`). 「マイクが約 20 分、完全な無音でした（…）」.
     public static func micSilentLabel(health: [TrackHealth]?, losses: [TrackLoss]?, recordedSeconds: Double?) -> String? {
         guard let recordedSeconds, let mic = health?.first(where: { $0.track == .mic }),
-              mic.zeroSeconds >= AudioLossRule.threshold(recordedSeconds: recordedSeconds),
               !(losses ?? []).contains(where: { $0.track == .mic && $0.sourceFailed }) else { return nil }
+        let advice = "（ミュートしていたなら問題ありません）"
+        if let longest = mic.longestSilenceSeconds {
+            guard Double(longest) >= MicSilenceWatch.noticeSeconds else { return nil }
+            return "マイクが\(duration(longest))続けて完全な無音でした" + advice
+        }
+        guard mic.zeroSeconds >= AudioLossRule.threshold(recordedSeconds: recordedSeconds) else { return nil }
         let length = mic.zeroSeconds >= 60 ? duration(mic.zeroSeconds) : " \(duration(mic.zeroSeconds))"
-        return "マイクが\(length)、完全な無音でした（ミュートしていたなら問題ありません）"
+        return "マイクが\(length)、完全な無音でした" + advice
     }
 
     /// Per lossy track: whose voice, how sure, and what is missing from the transcript and the minutes.

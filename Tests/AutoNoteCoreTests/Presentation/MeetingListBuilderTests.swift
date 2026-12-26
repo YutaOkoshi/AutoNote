@@ -153,6 +153,26 @@ import AutoNoteTestSupport
         #expect(try AutoNoteJSON.decoder().decode(MeetingRow.self, from: Data(json.utf8)).audioLossLabel == nil)
     }
 
+    /// A recording that kept its longest silence is judged by it: a headset's short silences add up to many minutes
+    /// in an ordinary meeting and say nothing; one long silence says how long, and is put away like before.
+    @Test func theSilenceLineFollowsTheLongestSilenceOfTheMicrophone() throws {
+        var m = manifest("20261024-1400-a1b2", status: .recorded)
+        m.endedAt = m.startedAt.addingTimeInterval(3000)
+        m.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 995, restarts: 46, callbacks: 1,
+                                     droppedFrames: 0, longestSilenceSeconds: 12)]
+        var asked = 0
+        let ordinary = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil,
+                                                             micSilenceSeen: { _ in asked += 1; return false }).first)
+        #expect(ordinary.micSilentLabel == nil && ordinary.micSilentNotice == nil && ordinary.micSilentSeen == nil)
+        #expect(asked == 0)   // the marker is not even looked at
+        m.audioHealth?[0].longestSilenceSeconds = 600
+        let silent = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil).first)
+        #expect(silent.micSilentNotice == "マイクが約 10 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        let seen = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil,
+                                                         micSilenceSeen: { $0 == m.id }).first)
+        #expect(seen.micSilentNotice == nil && seen.micSilentSeen == true && seen.micSilentLabel == silent.micSilentLabel)
+    }
+
     /// X28: in-flight manifest statuses become `.processing`, labelled from the queue or "処理待ち".
     @Test func processingStatusesFromManifest() {
         let rows = MeetingListBuilder.build(index: [], manifests: [

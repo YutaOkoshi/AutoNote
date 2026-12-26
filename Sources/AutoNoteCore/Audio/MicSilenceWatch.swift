@@ -21,6 +21,10 @@ public struct MicSilenceWatch: Sendable {
     public private(set) var told = false
     /// Some sound arrived in this recording.
     public private(set) var heard = false
+    /// The longest silence of this recording so far, counted as for the notice (paused time left out, starting over
+    /// where nobody expects sound). Kept in `audio_health` (`TrackHealth.longestSilenceSeconds`): the meeting list
+    /// judges by it after the stop, so it says the same as the notice did while recording.
+    public private(set) var longestSeconds = 0.0
 
     public init() {}
 
@@ -44,6 +48,7 @@ public struct MicSilenceWatch: Sendable {
         guard expected else { startOver(); return nil }
         guard !paused else { return nil }
         silentSeconds += delta
+        longestSeconds = max(longestSeconds, silentSeconds)
         guard !told, silentSeconds >= Self.noticeSeconds else { return nil }
         told = true
         return Int(silentSeconds)

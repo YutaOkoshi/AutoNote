@@ -115,6 +115,21 @@ import AutoNoteTestSupport
         #expect(plain.audioHealth == nil && plain.audioLoss == nil)
     }
 
+    /// A silence does not run on from one recording into the next: the combined meeting keeps the longest one. A
+    /// source recorded before the count was kept may have had a longer one, so then nobody knows the longest.
+    @Test func keepsTheLongestSilenceOfTheMicrophoneOnlyWhenEverySourceHasIt() throws {
+        func mic(_ longest: Int?) -> [TrackHealth] {
+            [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 100, restarts: 0, callbacks: 10, longestSilenceSeconds: longest)]
+        }
+        var sources = Self.specExample
+        sources[0].audioHealth = mic(40); sources[1].audioHealth = mic(130); sources[2].audioHealth = mic(90)
+        let m = try MeetingCombiner.plan(sources, newID: Self.newID).manifest
+        #expect(m.audioHealth?.first?.longestSilenceSeconds == 130 && m.audioHealth?.first?.zeroSeconds == 300)
+        sources[2].audioHealth = mic(nil)
+        let mixed = try MeetingCombiner.plan(sources, newID: Self.newID).manifest
+        #expect(mixed.audioHealth?.first?.longestSilenceSeconds == nil)
+    }
+
     @Test func transcriptTimesRunThroughTheCombinedMeeting() throws {
         // SPEC §2.5: the second recording's first utterance lands near [00:01:30] (its file starts at 90 s).
         let m = try MeetingCombiner.plan(Self.specExample, newID: Self.newID).manifest

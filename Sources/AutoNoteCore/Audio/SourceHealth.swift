@@ -26,15 +26,21 @@ public struct TrackHealth: Codable, Equatable, Hashable, Sendable {
     /// microphone was muted in AutoNote, or after the microphone was detached and did not come back before the stop.
     /// nil when there were none.
     public var excludedNoCallbackSeconds: Int?
+    /// Microphone: the longest silence (every sample exactly 0, or nothing arrived), counted as the notice while
+    /// recording counts it (`MicSilenceWatch`): paused time left out, starting over while the microphone is muted in
+    /// AutoNote, awaited after a detach, or failed. Unlike `zeroSeconds` it does not add up the short silences of a
+    /// headset that sends zeros between sentences. nil on the system track and on recordings made before this field.
+    public var longestSilenceSeconds: Int?
 
     public init(track: Track, noCallbackSeconds: Int, zeroSeconds: Int, restarts: Int, callbacks: Int,
                 droppedFrames: Int? = nil, suspectZeroSeconds: Int? = nil, suspectNoCallbackSeconds: Int? = nil,
-                excludedNoCallbackSeconds: Int? = nil) {
+                excludedNoCallbackSeconds: Int? = nil, longestSilenceSeconds: Int? = nil) {
         self.track = track; self.noCallbackSeconds = noCallbackSeconds; self.zeroSeconds = zeroSeconds
         self.restarts = restarts; self.callbacks = callbacks
         self.droppedFrames = droppedFrames; self.suspectZeroSeconds = suspectZeroSeconds
         self.suspectNoCallbackSeconds = suspectNoCallbackSeconds
         self.excludedNoCallbackSeconds = excludedNoCallbackSeconds
+        self.longestSilenceSeconds = longestSilenceSeconds
     }
 }
 

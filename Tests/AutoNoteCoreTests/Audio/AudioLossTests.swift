@@ -191,13 +191,15 @@ import AutoNoteTestSupport
     @Test func theNewFieldsAreOptionalInJSON() throws {
         let old = TrackHealth(track: .system, noCallbackSeconds: 3, zeroSeconds: 4, restarts: 1, callbacks: 9)
         let oldJSON = String(decoding: try AutoNoteJSON.encoder().encode(old), as: UTF8.self)
-        #expect(!oldJSON.contains("dropped_frames") && !oldJSON.contains("suspect"))
+        #expect(!oldJSON.contains("dropped_frames") && !oldJSON.contains("suspect") && !oldJSON.contains("longest"))
         #expect(try AutoNoteJSON.decoder().decode(TrackHealth.self, from: Data(oldJSON.utf8)) == old)
 
         var new = old
         new.droppedFrames = 12; new.suspectZeroSeconds = 5; new.suspectNoCallbackSeconds = 6; new.excludedNoCallbackSeconds = 2
+        new.longestSilenceSeconds = 7
         let newJSON = String(decoding: try AutoNoteJSON.encoder().encode(new), as: UTF8.self)
-        for key in ["dropped_frames", "suspect_zero_seconds", "suspect_no_callback_seconds", "excluded_no_callback_seconds"] { #expect(newJSON.contains("\"\(key)\"")) }
+        for key in ["dropped_frames", "suspect_zero_seconds", "suspect_no_callback_seconds", "excluded_no_callback_seconds",
+                    "longest_silence_seconds"] { #expect(newJSON.contains("\"\(key)\"")) }
         #expect(try AutoNoteJSON.decoder().decode(TrackHealth.self, from: Data(newJSON.utf8)) == new)
     }
 }
@@ -326,7 +328,8 @@ import AutoNoteTestSupport
     }
 
     /// A microphone that delivered only zeros for long is not a loss (a muted headset looks the same), but it is
-    /// worth a look: said in the row from the same length a loss would be told from.
+    /// worth a look. A recording that did not keep its longest silence (made before that count) is judged as it
+    /// always was: from the same sum of seconds a loss would be told from.
     @Test func aMicrophoneThatWasAllZerosForLongIsSaidInTheRowOnly() {
         func mic(zero: Int) -> [TrackHealth] {
             [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: zero, restarts: 0, callbacks: 1, droppedFrames: 0)]
@@ -344,6 +347,36 @@ import AutoNoteTestSupport
         #expect(AudioLossPresentation.micSilentLabel(health: nil, losses: nil, recordedSeconds: hour) == nil)
         // It is not a loss: neither the rule nor the note mention it.
         #expect(AudioLossRule.evaluate(health: mic(zero: 1186), failedTracks: [], recordedSeconds: hour) == nil)
+    }
+
+    /// Since the recording keeps its longest silence, the row is judged by it, the way the notice while recording is
+    /// (`MicSilenceWatch.noticeSeconds`): a headset that sends zeros between sentences adds up to many minutes in an
+    /// ordinary meeting, but never for long at a time. Counted in real recordings (longest silence / zeros in all):
+    /// meetings whose microphone worked 12 s / 995 s, 15 s / 994 s, 22 s / 1032 s, 63 s / 1186 s; recordings that
+    /// stayed silent 1263 s / 1228 s, 3477 s / 3447 s.
+    @Test func theRowIsJudgedByTheLongestSilenceWhenTheRecordingKeptIt() {
+        func mic(zero: Int, longest: Int) -> [TrackHealth] {
+            [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: zero, restarts: 46, callbacks: 1, droppedFrames: 0,
+                         longestSilenceSeconds: longest)]
+        }
+        let label = { (zero: Int, longest: Int, seconds: Double) in
+            AudioLossPresentation.micSilentLabel(health: mic(zero: zero, longest: longest), losses: nil, recordedSeconds: seconds)
+        }
+        // Ordinary meetings: nothing.
+        #expect(label(995, 12, 3000) == nil)
+        #expect(label(1032, 22, 3600) == nil)
+        #expect(label(1186, 63, 4200) == nil)
+        #expect(label(1186, 119, 4200) == nil)
+        // From the length the notice is told from, whatever the sum; it says how long the silence went on.
+        #expect(label(120, 120, 4200) == "マイクが約 2 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(label(3447, 3477, 3500) == "マイクが約 58 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(label(1228, 1263, 1300) == "マイクが約 21 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        // A short recording is held to the same two minutes: one that never got there says nothing.
+        #expect(label(90, 90, 100) == nil)
+        // A failed microphone is already said as a loss; an unfinished recording says nothing.
+        #expect(AudioLossPresentation.micSilentLabel(health: mic(zero: 3447, longest: 3477),
+                                                     losses: [TrackLoss(track: .mic, seconds: 0, sourceFailed: true)], recordedSeconds: 3500) == nil)
+        #expect(AudioLossPresentation.micSilentLabel(health: mic(zero: 3447, longest: 3477), losses: nil, recordedSeconds: nil) == nil)
     }
 
     /// One sentence pair per track: whose voice, how sure, and what is missing from the note.
