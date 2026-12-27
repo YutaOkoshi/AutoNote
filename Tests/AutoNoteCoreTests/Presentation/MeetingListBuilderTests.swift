@@ -208,7 +208,8 @@ import AutoNoteTestSupport
                 == "マイクが約 17 分、完全な無音でした（ミュートしていたなら問題ありません）")
         #expect(notices(at: older.startedAt.addingTimeInterval(day))[older.id.rawValue] == nil)
         #expect(notices(at: combined.startedAt.addingTimeInterval(day - 1)).keys.contains(combined.id.rawValue))
-        #expect(notices(at: combined.startedAt.addingTimeInterval(day)).isEmpty == false)   // the other two are later
+        let afterCombined = notices(at: combined.startedAt.addingTimeInterval(day))
+        #expect(afterCombined[combined.id.rawValue] == nil && afterCombined.count == 2)   // the other two started later
         #expect(notices(at: current.startedAt.addingTimeInterval(day)).isEmpty)
         let late = try #require(MeetingListBuilder.build(index: [], manifests: [current], queue: .empty, outputFolder: nil,
                                                          now: current.startedAt.addingTimeInterval(3 * day)).first)
