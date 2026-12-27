@@ -1,3 +1,3 @@
 public enum AutoNoteVersion {
-    public static let current = "0.11.1"
+    public static let current = "0.11.2"
 }

@@ -115,7 +115,8 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     public var audioLossHelp: String?
     /// 「マイクが約 3 分続けて完全な無音でした（ミュートしていたなら問題ありません）」 when the microphone was silent for
     /// two minutes at a stretch (on older recordings: 「マイクが約 20 分、完全な無音でした（…）」 from the sum of its
-    /// all-zero seconds); not a loss (`AudioLossPresentation.micSilentLabel`). nil otherwise.
+    /// all-zero seconds); not a loss (`AudioLossPresentation.micSilentLabel`). nil otherwise, and from a day after the
+    /// recording started (`AudioLossPresentation.micSilentShownFor`).
     public var micSilentLabel: String?
     /// true once that line was put away: the meeting was opened, or × was pressed. nil otherwise. `micSilentLabel`
     /// stays, because the microphone was silent all the same; the list shows `micSilentNotice`.

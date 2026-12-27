@@ -161,6 +161,7 @@ import AutoNoteTestSupport
         for id in [f.id, other] {
             var m = Samples.manifest
             m.id = id
+            m.startedAt = Date().addingTimeInterval(-4200)   // the line is said for a day from the start
             m.endedAt = m.startedAt.addingTimeInterval(4140)
             m.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 1186, restarts: 0, callbacks: 1, droppedFrames: 0)]
             try await f.manifests.save(m)

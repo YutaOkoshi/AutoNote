@@ -142,13 +142,13 @@ import AutoNoteTestSupport
         m.audioLoss = nil
         m.endedAt = m.startedAt.addingTimeInterval(4140)
         m.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 1186, restarts: 0, callbacks: 1, droppedFrames: 0)]
-        let silent = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil).first)
+        let silent = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil, now: Self.soon(m)).first)
         #expect(silent.micSilentLabel == "マイクが約 20 分、完全な無音でした（ミュートしていたなら問題ありません）")
         #expect(silent.audioLossLabel == nil)
         #expect(silent.micSilentNotice == silent.micSilentLabel && !json.contains("mic_silent_seen"))
         // Put away: the list says nothing, the fact stays on the row.
         let seen = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil,
-                                                         micSilenceSeen: { $0 == m.id }).first)
+                                                         micSilenceSeen: { $0 == m.id }, now: Self.soon(m)).first)
         #expect(seen.micSilentNotice == nil && seen.micSilentSeen == true && seen.micSilentLabel == silent.micSilentLabel)
         #expect(try AutoNoteJSON.decoder().decode(MeetingRow.self, from: Data(json.utf8)).audioLossLabel == nil)
     }
@@ -162,15 +162,57 @@ import AutoNoteTestSupport
                                      droppedFrames: 0, longestSilenceSeconds: 12)]
         var asked = 0
         let ordinary = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil,
-                                                             micSilenceSeen: { _ in asked += 1; return false }).first)
+                                                             micSilenceSeen: { _ in asked += 1; return false }, now: Self.soon(m)).first)
         #expect(ordinary.micSilentLabel == nil && ordinary.micSilentNotice == nil && ordinary.micSilentSeen == nil)
         #expect(asked == 0)   // the marker is not even looked at
         m.audioHealth?[0].longestSilenceSeconds = 600
-        let silent = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil).first)
+        let silent = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil, now: Self.soon(m)).first)
         #expect(silent.micSilentNotice == "マイクが約 10 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
         let seen = try #require(MeetingListBuilder.build(index: [], manifests: [m], queue: .empty, outputFolder: nil,
-                                                         micSilenceSeen: { $0 == m.id }).first)
+                                                         micSilenceSeen: { $0 == m.id }, now: Self.soon(m)).first)
         #expect(seen.micSilentNotice == nil && seen.micSilentSeen == true && seen.micSilentLabel == silent.micSilentLabel)
+    }
+
+    /// Just after the stop, when the list is looked at.
+    static func soon(_ m: Manifest) -> Date { (m.endedAt ?? m.startedAt).addingTimeInterval(60) }
+
+    /// The silence line is for the meeting just recorded: 24 hours from the recording's start it is no longer said,
+    /// whichever rule found it (the longest silence, or the sum on a recording made before that count), and on a
+    /// combined meeting from the start of its first part. The marker of a line put away is not looked at then.
+    @Test func theSilenceLineGoesADayAfterTheRecordingStarted() throws {
+        var current = manifest("20261024-1400-a1b2", status: .minutesGenerated)
+        current.endedAt = current.startedAt.addingTimeInterval(3000)
+        current.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 3447, restarts: 3, callbacks: 1,
+                                           droppedFrames: 0, longestSilenceSeconds: 2900)]
+        var older = manifest("20261024-1000-c3d4", status: .minutesGenerated, start: Samples.start.addingTimeInterval(-4 * 3600))
+        older.endedAt = older.startedAt.addingTimeInterval(3600)
+        older.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 995, restarts: 46, callbacks: 1, droppedFrames: 0)]
+        var combined = manifest("20261024-0800-e5f6", status: .minutesGenerated, start: Samples.start.addingTimeInterval(-6 * 3600))
+        combined.mergedFrom = [MeetingID(rawValue: "20261024-0800-0001"), MeetingID(rawValue: "20261024-0900-0002")]
+        combined.endedAt = combined.startedAt.addingTimeInterval(7200)
+        combined.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 600, restarts: 0, callbacks: 1, droppedFrames: 0)]
+        let day = AudioLossPresentation.micSilentShownFor
+        #expect(day == 24 * 3600)
+        func notices(at now: Date) -> [String: String] {
+            var asked: [MeetingID] = []
+            let rows = MeetingListBuilder.build(index: [], manifests: [current, older, combined], queue: .empty, outputFolder: nil,
+                                                micSilenceSeen: { asked.append($0); return false }, now: now)
+            #expect(Set(asked) == Set(rows.compactMap { $0.micSilentLabel == nil ? nil : MeetingID(rawValue: $0.id) }))
+            return Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.micSilentNotice.map { (row.id, $0) } })
+        }
+        // Each one up to a second before its 24 hours, none from them on; the rest of the row stays.
+        #expect(notices(at: current.startedAt.addingTimeInterval(day - 1))[current.id.rawValue]
+                == "マイクが約 48 分続けて完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(notices(at: current.startedAt.addingTimeInterval(day))[current.id.rawValue] == nil)
+        #expect(notices(at: older.startedAt.addingTimeInterval(day - 1))[older.id.rawValue]
+                == "マイクが約 17 分、完全な無音でした（ミュートしていたなら問題ありません）")
+        #expect(notices(at: older.startedAt.addingTimeInterval(day))[older.id.rawValue] == nil)
+        #expect(notices(at: combined.startedAt.addingTimeInterval(day - 1)).keys.contains(combined.id.rawValue))
+        #expect(notices(at: combined.startedAt.addingTimeInterval(day)).isEmpty == false)   // the other two are later
+        #expect(notices(at: current.startedAt.addingTimeInterval(day)).isEmpty)
+        let late = try #require(MeetingListBuilder.build(index: [], manifests: [current], queue: .empty, outputFolder: nil,
+                                                         now: current.startedAt.addingTimeInterval(3 * day)).first)
+        #expect(late.micSilentLabel == nil && late.micSilentSeen == nil && late.state == .minutesGenerated)
     }
 
     /// X28: in-flight manifest statuses become `.processing`, labelled from the queue or "処理待ち".
