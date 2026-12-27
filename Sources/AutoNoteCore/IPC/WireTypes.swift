@@ -119,7 +119,8 @@ public struct MeetingRow: Codable, Equatable, Sendable, Identifiable {
     /// recording started (`AudioLossPresentation.micSilentShownFor`).
     public var micSilentLabel: String?
     /// true once that line was put away: the meeting was opened, or × was pressed. nil otherwise. `micSilentLabel`
-    /// stays, because the microphone was silent all the same; the list shows `micSilentNotice`.
+    /// stays (for as long as it is said at all, `AudioLossPresentation.micSilentShownFor`), because the microphone was
+    /// silent all the same; the list shows `micSilentNotice`.
     public var micSilentSeen: Bool?
 
     /// What the meeting list shows: `micSilentLabel` until it was put away.

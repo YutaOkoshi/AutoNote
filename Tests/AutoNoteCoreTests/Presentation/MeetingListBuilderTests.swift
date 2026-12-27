@@ -182,7 +182,7 @@ import AutoNoteTestSupport
     @Test func theSilenceLineGoesADayAfterTheRecordingStarted() throws {
         var current = manifest("20261024-1400-a1b2", status: .minutesGenerated)
         current.endedAt = current.startedAt.addingTimeInterval(3000)
-        current.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 3447, restarts: 3, callbacks: 1,
+        current.audioHealth = [TrackHealth(track: .mic, noCallbackSeconds: 0, zeroSeconds: 2950, restarts: 3, callbacks: 1,
                                            droppedFrames: 0, longestSilenceSeconds: 2900)]
         var older = manifest("20261024-1000-c3d4", status: .minutesGenerated, start: Samples.start.addingTimeInterval(-4 * 3600))
         older.endedAt = older.startedAt.addingTimeInterval(3600)
