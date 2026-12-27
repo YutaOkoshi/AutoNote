@@ -44,6 +44,12 @@ public enum AudioLossPresentation {
         return "録音の欠損: \(parts.joined(separator: "、"))"
     }
 
+    /// The meeting list says the line of `micSilentLabel` for 24 hours from the recording's start, and no longer: it is
+    /// for the meeting just recorded, and a headset that sends zeros between sentences can set it off on a meeting
+    /// whose voice was recorded. The list reads the time anew at every reload (`AppModel.refresh`, every 30 s), so the
+    /// line goes by itself.
+    public static let micSilentShownFor: TimeInterval = 24 * 3600
+
     /// The meeting list row's line about a microphone that was silent for long. Not a loss: a muted headset looks the
     /// same. So it is said in the row, never in the note; while recording, the notice of `MicSilenceWatch` says it.
     /// - A recording that kept its longest silence (`TrackHealth.longestSilenceSeconds`) is judged as the notice while
@@ -52,6 +58,7 @@ public enum AudioLossPresentation {
     ///   about a third of an ordinary meeting all zeros, in stretches of seconds.
     /// - An older one only has the sum of its all-zero seconds and is judged as before: from the length that would
     ///   count as a loss (`AudioLossRule.threshold`). 「マイクが約 20 分、完全な無音でした（…）」.
+    /// Either way the list says it only for `micSilentShownFor` (`MeetingListBuilder`).
     public static func micSilentLabel(health: [TrackHealth]?, losses: [TrackLoss]?, recordedSeconds: Double?) -> String? {
         guard let recordedSeconds, let mic = health?.first(where: { $0.track == .mic }),
               !(losses ?? []).contains(where: { $0.track == .mic && $0.sourceFailed }) else { return nil }
